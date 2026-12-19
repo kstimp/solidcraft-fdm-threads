@@ -24,7 +24,24 @@ The plugin adds one command, **FDM Threads**, to the Model ribbon. Its form star
 
 Each run is one undo step. If any step fails, the design is left unchanged.
 
-Agents get one tool per operation, so each tool's inputs are exactly that operation's: `solidcraft-fdm-threads.printed-thread`, `.thread-pair`, `.thread-coupon` and `.thread-settings`. These don't appear in the menu. A face is given as a pick, `[{"type": "face", "body": "Shaft", "index": 0, "point": [x, y, z]}]`. `body` and `index` are optional; with them, `diameter` can be left out and is read from the face.
+Agents get one tool per operation, so each tool's inputs are exactly that operation's: `solidcraft-fdm-threads.printed-thread`, `.thread-pair`, `.thread-coupon` and `.thread-settings`. These don't appear in the menu.
+
+To call a plugin tool through SolidCraft's `call_command`, first fetch its `approval` hash with `plugin.tools {"name": "solidcraft-fdm-threads.<entry>"}`, then pass the entry's inputs inside an inner `"params"` object alongside `"approval"` (fields placed flat beside `"approval"` are dropped by SolidCraft):
+
+```json
+{
+  "id": "solidcraft-fdm-threads.printed-thread",
+  "params": {
+    "approval": "<hash from plugin.tools>",
+    "params": {
+      "face": [{"type": "face", "body": "Shaft", "index": 0, "point": [10, 0, 10]}],
+      "kind": "external"
+    }
+  }
+}
+```
+
+A face is given as a pick, `[{"type": "face", "body": "Shaft", "index": 0, "point": [x, y, z]}]`, a `selection.get` face item, or a `"Body/FaceName"` reference (e.g. `"Shaft/F1:side"`). `body` and `index` are optional; with them (or a `"Body/FaceName"` reference), `diameter` can be left out and is read from the face. You can also omit the face pick and pass `"use_selection": true` to read the current SolidCraft selection (`selection.get`).
 
 ## Install the Claude Code skill
 
