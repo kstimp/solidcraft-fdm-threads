@@ -1,0 +1,5 @@
+{
+  "entry": "thread_pair",
+  "params": {"bolt_face": [{"type": "face", "point": [10, 0, 5]}], "diameter": 20},
+  "expect": {"error": "invalid_input", "message": "nut_face"}
+}

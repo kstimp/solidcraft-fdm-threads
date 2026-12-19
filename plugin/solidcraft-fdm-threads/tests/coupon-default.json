@@ -1,0 +1,8 @@
+{
+  "entry": "thread_coupon",
+  "params": {},
+  "expect": {
+    "reply": {"result": {"footprint_mm": [176, 46]}},
+    "model": {"body_count": 14}
+  }
+}

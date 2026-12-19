@@ -1,0 +1,5 @@
+{
+  "entry": "thread_settings",
+  "params": {},
+  "expect": {"reply": {"result": {"clearance": {"press": 0.1, "snug": 0.2, "free": 0.3}, "pitch": 3, "angle": 80}}}
+}

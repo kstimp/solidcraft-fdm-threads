@@ -16,7 +16,7 @@ Threads for FDM printing need coarse pitch, steep flanks and clearance. Don't us
 | Tune clearances for a printer or material | `thread_coupon`, print it, then `thread_settings` |
 | Read or change the fit values | `thread_settings` |
 
-Build the batch with `python scripts/make_thread_batch.py <entry> --params '<json>'` (the script is in this skill's folder; it needs Python 3.10+ and nothing else). Each entry returns `{batch, result}`. Run `batch` with `solidcraft-cli eval`. Use `result` to check the output.
+If the SolidCraft plugin `solidcraft-fdm-threads` is installed, call its tools (`solidcraft-fdm-threads.thread_pair` and so on) instead: same inputs, faces given as picks (`[{"type": "face", "body": ..., "index": ..., "point": [x, y, z]}]`), `diameter` optional with a pick, and one undo step per call. Otherwise, build the batch with `python scripts/make_thread_batch.py <entry> --params '<json>'` (the script is in this skill's folder; it needs Python 3.10+ and nothing else). Each entry returns `{batch, result}`. Run `batch` with `solidcraft-cli eval`. Use `result` to check the output.
 
 ## Defaults
 

@@ -18,6 +18,35 @@ cd solidcraft-fdm-threads/skills/printed-threads/scripts
 python make_thread_batch.py schema
 ```
 
+## SolidCraft plugin (Phase 2a, unverified in SolidCraft)
+
+`plugin/` builds a native SolidCraft command plugin with the same entries as the generator: `printed_thread`, `thread_pair`, `thread_coupon` and `thread_settings`. They appear in SolidCraft's Plugins menu with a form, and as `solidcraft-fdm-threads.<entry>` tools for agents. Each run is one undo step.
+
+What it adds over the generator:
+
+- **Faces are viewport picks.** `diameter` is read from the picked face.
+- **`thread_pair` runs its clearance check unasked:** the body names come from the picks.
+- **Your fit table follows you between designs.** `thread_settings` keeps it in your user settings instead of document parameters.
+
+Build it:
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install wasm-tools
+plugin/build.sh --zip
+```
+
+Each CI run also builds the zip and uploads it as an artifact. Check, test and install it with SolidCraft:
+
+```bash
+solidcraft-cli plugin check plugin/solidcraft-fdm-threads
+solidcraft-cli plugin test plugin/solidcraft-fdm-threads
+```
+
+Then use **Preferences › Plugins › Install plugin…** with `plugin/solidcraft-fdm-threads-<version>.zip`.
+
+See [docs/phase2-facts.md](docs/phase2-facts.md) for what SolidCraft expects and what is still to verify.
+
 ## Layout
 
 ```
@@ -25,7 +54,12 @@ python make_thread_batch.py schema
 skills/printed-threads/      SKILL.md (agent instructions)
   scripts/make_thread_batch.py   the generator
 tests/                       unit tests (python -m unittest discover -s tests)
+tests/fixtures/              golden generator outputs; the plugin must match them
 examples/coupon.json         default 7-pair calibration coupon, ready for solidcraft-cli eval
+plugin/crate/                the SolidCraft plugin's Rust source (cargo test checks parity)
+plugin/solidcraft-fdm-threads/   the plugin package: plugin.json (generated) and tests/ cases
+plugin/build.sh              builds the component, and the zip with --zip
+docs/                        Phase 2 spec and facts
 ```
 
 Verified against SolidCraft: see "Verified" below.

@@ -1,6 +1,6 @@
 # Phase 2 spec: SolidCraft Wasm plugin
 
-Status: v0.1, written for the local Claude Code session that has SolidCraft running. Nothing in it has been checked against SolidCraft's plugin system. Step 0 exists to fix that before any code is written.
+Status: v0.2. Step 0 is done ([phase2-facts.md](phase2-facts.md)). Phase 2a, the four entries as a Rust plugin, is built in `plugin/` and passes parity with the Python fixtures, but hasn't yet been run in SolidCraft. Phase 2b is the section 5 items still open: `thread_refresh`, re-editing through `forms@0.1` + `storage@0.1`, auto phase and `targets` on through holes.
 
 Read first: `README.md` (what was verified in Phase 0), `skills/printed-threads/scripts/make_thread_batch.py` (the reference behaviour), and `tests/fixtures/` (golden input/output pairs).
 
