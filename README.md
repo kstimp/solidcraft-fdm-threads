@@ -106,6 +106,8 @@ solidcraft-cli plugin test plugin/solidcraft-fdm-threads --require-cases
 
 `cargo test` checks the plugin's planner against the Python fixtures, so the two stay in step. Regenerate fixtures with `python tests/make_fixtures.py`, and only when the generator changes on purpose. CI runs the Python tests and builds the plugin zip on every push. Pushing a `v*` tag publishes a GitHub release with the zip, which is what SolidCraft's **Install from URL** downloads.
 
+To release, set the new version in `plugin/crate/Cargo.toml`, `.claude-plugin/plugin.json` and `solidcraft-workshop.json` (its `version` and the package asset's file name), rebuild, merge to `main`, then push the tag. The release workflow refuses a tag that disagrees with any of them. The [SolidCraft Workshop](https://workshop.solidcraft.io) reads `solidcraft-workshop.json` from `main` and lists each new release on its own within about 30 minutes.
+
 ## Credits
 
 The clearance-class approach follows [dans98/Fusion-360-FDM-threads](https://github.com/dans98/Fusion-360-FDM-threads) and [BalzGuenat/CustomThreads](https://github.com/BalzGuenat/CustomThreads). No code is taken from either.

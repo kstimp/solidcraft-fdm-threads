@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "solidcraft-fdm-threads",
+  "name": "FDM Threads with Fits",
+  "kind": "plugin",
+  "version": "0.1.0",
+  "licence": "MIT",
+  "min_app_version": "0.68.0",
+  "summary": "Printable bolts, nuts and tapped holes with named fits (press, snug, free), a clearance check, and a coupon to calibrate the fits to your printer.",
+  "description": "README.md",
+  "category": "mechanical",
+  "tags": ["threads", "fdm", "bolts", "nuts", "tapped-holes", "calibration", "3d-printing"],
+  "permissions": [],
+  "files": [
+    { "asset": "solidcraft-fdm-threads-0.1.0.zip", "role": "package" }
+  ]
+}

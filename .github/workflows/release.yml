@@ -25,9 +25,20 @@ jobs:
           tag="${GITHUB_REF_NAME#v}"
           for v in \
             "$(python3 -c 'import json;print(json.load(open("plugin/solidcraft-fdm-threads/plugin.json"))["version"])')" \
-            "$(python3 -c 'import json;print(json.load(open(".claude-plugin/plugin.json"))["version"])')"; do
+            "$(python3 -c 'import json;print(json.load(open(".claude-plugin/plugin.json"))["version"])')" \
+            "$(python3 -c 'import json;print(json.load(open("solidcraft-workshop.json"))["version"])')"; do
             if [ "$v" != "$tag" ]; then echo "version $v does not match tag $GITHUB_REF_NAME" >&2; exit 1; fi
           done
+          # The Workshop lists a release by the asset this file names.
+          python3 - "$tag" <<'PY'
+          import json, sys
+          tag = sys.argv[1]
+          files = json.load(open("solidcraft-workshop.json"))["files"]
+          want = f"solidcraft-fdm-threads-{tag}.zip"
+          assets = [f.get("asset") for f in files if f["role"] == "package"]
+          if assets != [want]:
+              sys.exit(f"solidcraft-workshop.json: the package asset is {assets}, expected [{want!r}]")
+          PY
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
