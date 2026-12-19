@@ -12,6 +12,6 @@
   },
   "error": {
     "field": "bogus",
-    "message": "unknown input for printed_thread; allowed: ['angle', 'chamfer_depth', 'clearance_mm', 'diameter', 'ease_out', 'face', 'fit', 'from', 'hand', 'kind', 'length', 'name', 'offset', 'pitch', 'print_axis', 'starts', 'thread_axis', 'tip', 'to_bottom']"
+    "message": "unknown input for printed_thread; allowed: [\"angle\", \"chamfer_depth\", \"clearance_mm\", \"diameter\", \"ease_out\", \"face\", \"fit\", \"from\", \"hand\", \"kind\", \"length\", \"name\", \"offset\", \"pitch\", \"print_axis\", \"starts\", \"thread_axis\", \"tip\", \"to_bottom\"]"
   }
 }

@@ -10,6 +10,6 @@
   },
   "error": {
     "field": "face",
-    "message": "expected [x, y, z] in mm, got [0, 0]"
+    "message": "expected [x, y, z] in mm or one picked face, got [0,0]"
   }
 }

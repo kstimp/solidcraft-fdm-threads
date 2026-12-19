@@ -1,17 +1,6 @@
 name: test
 on: [push, pull_request]
 jobs:
-  python:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python: ["3.10", "3.13"]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - run: python -m unittest discover -s tests -v
   plugin:
     runs-on: ubuntu-latest
     steps:
@@ -22,6 +11,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-tools
+      # build.sh runs cargo test (planner, golden fixtures, the fdm-threads CLI) before building.
       - run: plugin/build.sh --zip
       - uses: actions/upload-artifact@v4
         with:

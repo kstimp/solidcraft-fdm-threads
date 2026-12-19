@@ -2,6 +2,8 @@
 
 Status: v0.3. Step 0 is done ([phase2-facts.md](phase2-facts.md)). Phase 2a, the four entries as a Rust plugin, is built in `plugin/`, matches the Python fixtures, and passes SolidCraft's `plugin check` and `plugin test` (see phase2-facts.md, "Checked in SolidCraft"). Entry names use dashes (`printed-thread`), as SolidCraft requires. The menu shows them as one **FDM Threads** command with an operation choice; the four entries remain as agent tools. Phase 2b is the section 5 items still open: `thread_refresh`, re-editing through `forms@0.1` + `storage@0.1`, auto phase and `targets` on through holes.
 
+Update: the Python generator (`make_thread_batch.py`) has since been retired. `plugin/crate/src/core.rs` is the only implementation; the `fdm-threads` binary (`plugin/crate/src/bin/fdm-threads.rs`) is its command line, and the fixtures are regenerated from Rust (`UPDATE_FIXTURES=1 cargo test --test fixtures`). References to the Python generator below are historical.
+
 Read first: `README.md` (what was verified in Phase 0), `skills/printed-threads/scripts/make_thread_batch.py` (the reference behaviour), and `tests/fixtures/` (golden input/output pairs).
 
 ## 1. Goal
@@ -72,7 +74,7 @@ Order these by value, and skip any that depend on a missing host capability:
 
 ## 7. Testing
 
-1. **Parity (no SolidCraft needed):** for every file in `tests/fixtures/`, feed `params` and `settings` to the plugin's core and compare the command list with `batch` and the result with `result`, field for field. Error fixtures must produce an error with the same `field`. Regenerate fixtures only through `python tests/make_fixtures.py`, and only when the Python generator changes on purpose.
+1. **Parity (no SolidCraft needed):** for every file in `tests/fixtures/`, feed `params` and `settings` to the plugin's core and compare the command list with `batch` and the result with `result`, field for field. Error fixtures must produce an error with the same `field`. Regenerate fixtures only with `UPDATE_FIXTURES=1 cargo test --test fixtures`, and only when the planner changes on purpose.
 2. **Packaging:** `plugin.check` clean, then `plugin.inspect` (review the requested grants), then `plugin.install` as a dry run first.
 3. **Live acceptance**, in a scratch design (never the user's own designs), from the original spec section 8:
    - One `thread_pair` call with only required inputs makes an M20-class bolt and nut, and `inspect.clearance` reports no overlap. If phase handling can't get a clean pass, record exactly what happened.

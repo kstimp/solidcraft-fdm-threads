@@ -28,7 +28,7 @@ Sources: SolidCraft's plugin docs and WIT, as copied from the local SolidCraft i
 
 ## Decisions taken in Phase 2a
 
-- **Rust**, world `command-plugin`. The planner (`plugin/crate/src/core.rs`) is pure Rust and is checked against the Python fixtures (`tests/fixtures/`) by `cargo test`.
+- **Rust**, world `command-plugin`. The planner (`plugin/crate/src/core.rs`) is pure Rust and is checked against the golden fixtures (`tests/fixtures/`) by `cargo test`. It is now the only implementation: the Python generator was retired, and the `fdm-threads` binary replaces its command line.
 - **Face inputs are selection fields.** A pick's body name fills `bolt_body`/`nut_body`, so `thread_pair` runs `inspect.clearance` without extra inputs. Programs can pass `[{"type": "face", "point": [x, y, z]}]`.
 - **`diameter` is optional** when the face is a pick. The plugin reads it with `model.faces`.
 - **The fit table lives in user settings** (`user-storage@0.1`), not in document parameters. Parameters could never drive a thread, and `parameters.add` failing on an existing name would abort runs.
@@ -46,7 +46,7 @@ Sources: SolidCraft's plugin docs and WIT, as copied from the local SolidCraft i
 5. **A failed command discards the whole run, even when the guest catches it** (plugin-runtime.md: "a refused call, trap, invalid result or exceeded budget discards the transaction, including errors caught by the guest"). `inspect.clearance` is therefore not caught. Its `overlaps` and `unchecked` become warnings. With the bolt and nut modeled apart it runs inside the same transaction and the run commits (case `thread-pair-parts`).
 6. **A bad nut face fails the pair run and leaves the design unchanged** (case `pair-bad-nut-face`: the run errors and no design is written).
 7. **The coupon** builds 14 bodies (case `coupon-default`).
-8. **`solid.hole`** takes `hand` but silently ignores `starts` (a `starts: 2` hole reports `starts: 1` in `model.threads`). Multi-start tapped holes are refused with an error on `starts`, in the plugin and the generator.
+8. **`solid.hole`** takes `hand` but silently ignores `starts` (a `starts: 2` hole reports `starts: 1` in `model.threads`). Multi-start tapped holes are refused with an error on `starts`.
 9. **`invalid-input`'s `reason` is the only text the user sees**, so the plugin writes it as `<field>: <reason>`.
 
 Test designs for the cases are in `plugin/solidcraft-fdm-threads/tests/*.sc`, built from `plugin/test-designs/`.

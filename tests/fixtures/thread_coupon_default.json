@@ -10,9 +10,7 @@
     "angle": 80.0,
     "pitch": 3.0,
     "nozzle": 0.4,
-    "layer": 0.2,
-    "designation_mode": "baked",
-    "emit_parameters": true
+    "layer": 0.2
   },
   "batch": {
     "commands": [

@@ -1,22 +1,22 @@
-//! The plugin's planner must match the Python generator on the golden fixtures in the
-//! repository's tests/fixtures (regenerate them with `python tests/make_fixtures.py`).
-//! Document parameters (parameters.*) are left out: the plugin keeps fits in user settings.
+//! Golden fixtures in the repository's tests/fixtures: each file holds an entry's `params`
+//! and `settings`, and the `batch` and `result` (or `error`) the planner must produce for them.
+//! They began as outputs of the original Python generator. To add a case, write a file with
+//! `entry`, `params` and `settings`; to accept a deliberate change, run
+//! `UPDATE_FIXTURES=1 cargo test --test fixtures` and review the diff.
 
-use serde_json::Value;
-use solidcraft_fdm_threads::core::{plan, validate, NoModel, Settings};
+use serde_json::{json, Value};
+use solidcraft_fdm_threads::core::{plan, settings_entry, NoModel, Settings};
 use std::path::PathBuf;
 
-fn fixtures() -> Vec<(String, Value)> {
+fn fixtures() -> Vec<(PathBuf, Value)> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
-    let mut out: Vec<(String, Value)> = std::fs::read_dir(&dir)
+    let mut out: Vec<(PathBuf, Value)> = std::fs::read_dir(&dir)
         .expect("fixtures folder")
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
         .map(|p| {
-            (
-                p.file_name().unwrap().to_string_lossy().into(),
-                serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap(),
-            )
+            let v = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+            (p, v)
         })
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
@@ -60,48 +60,51 @@ fn same(a: &Value, b: &Value, path: &str) -> Result<(), String> {
     }
 }
 
-fn settings(doc: &Value) -> Settings {
-    Settings::from_json(&doc["settings"])
+/// What the planner makes of a fixture's inputs, in the fixture's own layout.
+fn compute(doc: &Value) -> Value {
+    let entry = doc["entry"].as_str().unwrap();
+    let params = &doc["params"];
+    let settings_in = Settings::from_json(doc.get("settings").unwrap_or(&Value::Null));
+    let mut s = settings_in.clone();
+    let out = match entry {
+        "thread_settings" => settings_entry(params, &mut s).map(|(r, _)| (Vec::new(), r)),
+        _ => plan(entry, params, &s, &mut NoModel).map(|p| (p.commands, p.result)),
+    };
+    match out {
+        Ok((commands, result)) => json!({
+            "entry": entry, "params": params, "settings": settings_in.to_json(),
+            "batch": {"commands": commands}, "result": result,
+        }),
+        Err(e) => json!({
+            "entry": entry, "params": params,
+            "error": {"field": e.field, "message": e.reason},
+        }),
+    }
 }
 
 #[test]
-fn matches_python_fixtures() {
+fn golden_fixtures() {
+    let update = std::env::var_os("UPDATE_FIXTURES").is_some();
     let mut checked = 0;
-    for (name, doc) in fixtures() {
-        let entry = doc["entry"].as_str().unwrap();
-        if entry == "thread_settings" {
-            continue; // the plugin stores settings per user instead of in document parameters
-        }
-        if let Some(err) = doc.get("error") {
-            let e = match validate(entry, &doc["params"]) {
-                Err(e) => e,
-                Ok(_) => plan(entry, &doc["params"], &settings(&doc), &mut NoModel)
-                    .err()
-                    .expect(&name),
-            };
-            assert_eq!(e.field, err["field"].as_str().unwrap(), "{name}");
-            checked += 1;
+    for (path, doc) in fixtures() {
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let got = compute(&doc);
+        if update {
+            let text = serde_json::to_string_pretty(&got).unwrap() + "\n";
+            std::fs::write(&path, text).unwrap();
             continue;
         }
-        let got = plan(entry, &doc["params"], &settings(&doc), &mut NoModel)
-            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        let want: Vec<Value> = doc["batch"]["commands"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|c| !c["command"].as_str().unwrap().starts_with("parameters."))
-            .cloned()
-            .collect();
-        same(
-            &Value::Array(got.commands),
-            &Value::Array(want),
-            &format!("{name} commands"),
-        )
-        .unwrap();
-        same(&got.result, &doc["result"], &format!("{name} result")).unwrap();
+        if let Some(err) = doc.get("error") {
+            // Only the field is pinned: messages may be reworded.
+            assert_eq!(got["error"]["field"], err["field"], "{name}");
+        } else {
+            assert!(got.get("error").is_none(), "{name}: {}", got["error"]);
+            same(&got["batch"], &doc["batch"], &format!("{name} batch")).unwrap();
+            same(&got["result"], &doc["result"], &format!("{name} result")).unwrap();
+        }
         checked += 1;
     }
-    assert!(checked >= 8, "checked {checked}");
+    assert!(update || checked >= 10, "checked {checked}");
 }
 
 #[test]
@@ -109,8 +112,9 @@ fn committed_manifest_is_current() {
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../solidcraft-fdm-threads/plugin.json");
     let committed = std::fs::read_to_string(&path).expect("plugin.json; run ../build.sh");
+    // A Windows checkout with core.autocrlf has CRLF line ends; the content is what matters.
     assert_eq!(
-        committed,
+        committed.replace("\r\n", "\n"),
         solidcraft_fdm_threads::manifest::manifest_text(),
         "plugin.json is stale: run ../build.sh"
     );

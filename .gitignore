@@ -1,5 +1,3 @@
-__pycache__/
-*.pyc
 *.sc
 thread_settings.json
 plugin/crate/target/
