@@ -1,0 +1,585 @@
+{
+  "commands": [
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "axis": "Z",
+        "diameter": 20.0,
+        "height": 4.0,
+        "operation": "new",
+        "body_name": "coupon c0.05 bolt",
+        "name": "coupon c0.05 bolt head"
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          0.0,
+          0.0,
+          4.0
+        ],
+        "axis": "Z",
+        "diameter": 12.0,
+        "height": 12.0,
+        "operation": "join",
+        "name": "coupon c0.05 bolt shaft"
+      }
+    },
+    {
+      "command": "solid.thread",
+      "params": {
+        "face": [
+          6.0,
+          0.0,
+          10.0
+        ],
+        "series": "custom",
+        "designation": "Custom 11.95x3x80",
+        "modeled": true,
+        "hand": "right",
+        "starts": 1,
+        "tip": "start",
+        "name": "coupon c0.05 bolt thread",
+        "from": [
+          0.0,
+          0.0,
+          16.0
+        ]
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          0.0,
+          26.0,
+          0.0
+        ],
+        "axis": "Z",
+        "diameter": 20.0,
+        "height": 8.0,
+        "operation": "new",
+        "body_name": "coupon c0.05 nut",
+        "name": "coupon c0.05 nut blank"
+      }
+    },
+    {
+      "command": "solid.hole",
+      "params": {
+        "position": [
+          0.0,
+          26.0,
+          8.0
+        ],
+        "diameter": 9.815,
+        "thread": "Custom 12.05x3x80",
+        "modeled": true,
+        "name": "coupon c0.05 nut thread"
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          26.0,
+          0.0,
+          0.0
+        ],
+        "axis": "Z",
+        "diameter": 20.0,
+        "height": 4.0,
+        "operation": "new",
+        "body_name": "coupon c0.1 bolt",
+        "name": "coupon c0.1 bolt head"
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          26.0,
+          0.0,
+          4.0
+        ],
+        "axis": "Z",
+        "diameter": 12.0,
+        "height": 12.0,
+        "operation": "join",
+        "name": "coupon c0.1 bolt shaft"
+      }
+    },
+    {
+      "command": "solid.thread",
+      "params": {
+        "face": [
+          32.0,
+          0.0,
+          10.0
+        ],
+        "series": "custom",
+        "designation": "Custom 11.9x3x80",
+        "modeled": true,
+        "hand": "right",
+        "starts": 1,
+        "tip": "start",
+        "name": "coupon c0.1 bolt thread",
+        "from": [
+          26.0,
+          0.0,
+          16.0
+        ]
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          26.0,
+          26.0,
+          0.0
+        ],
+        "axis": "Z",
+        "diameter": 20.0,
+        "height": 8.0,
+        "operation": "new",
+        "body_name": "coupon c0.1 nut",
+        "name": "coupon c0.1 nut blank"
+      }
+    },
+    {
+      "command": "solid.hole",
+      "params": {
+        "position": [
+          26.0,
+          26.0,
+          8.0
+        ],
+        "diameter": 9.865,
+        "thread": "Custom 12.1x3x80",
+        "modeled": true,
+        "name": "coupon c0.1 nut thread"
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          52.0,
+          0.0,
+          0.0
+        ],
+        "axis": "Z",
+        "diameter": 20.0,
+        "height": 4.0,
+        "operation": "new",
+        "body_name": "coupon c0.15 bolt",
+        "name": "coupon c0.15 bolt head"
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          52.0,
+          0.0,
+          4.0
+        ],
+        "axis": "Z",
+        "diameter": 12.0,
+        "height": 12.0,
+        "operation": "join",
+        "name": "coupon c0.15 bolt shaft"
+      }
+    },
+    {
+      "command": "solid.thread",
+      "params": {
+        "face": [
+          58.0,
+          0.0,
+          10.0
+        ],
+        "series": "custom",
+        "designation": "Custom 11.85x3x80",
+        "modeled": true,
+        "hand": "right",
+        "starts": 1,
+        "tip": "start",
+        "name": "coupon c0.15 bolt thread",
+        "from": [
+          52.0,
+          0.0,
+          16.0
+        ]
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          52.0,
+          26.0,
+          0.0
+        ],
+        "axis": "Z",
+        "diameter": 20.0,
+        "height": 8.0,
+        "operation": "new",
+        "body_name": "coupon c0.15 nut",
+        "name": "coupon c0.15 nut blank"
+      }
+    },
+    {
+      "command": "solid.hole",
+      "params": {
+        "position": [
+          52.0,
+          26.0,
+          8.0
+        ],
+        "diameter": 9.915,
+        "thread": "Custom 12.15x3x80",
+        "modeled": true,
+        "name": "coupon c0.15 nut thread"
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          78.0,
+          0.0,
+          0.0
+        ],
+        "axis": "Z",
+        "diameter": 20.0,
+        "height": 4.0,
+        "operation": "new",
+        "body_name": "coupon c0.2 bolt",
+        "name": "coupon c0.2 bolt head"
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          78.0,
+          0.0,
+          4.0
+        ],
+        "axis": "Z",
+        "diameter": 12.0,
+        "height": 12.0,
+        "operation": "join",
+        "name": "coupon c0.2 bolt shaft"
+      }
+    },
+    {
+      "command": "solid.thread",
+      "params": {
+        "face": [
+          84.0,
+          0.0,
+          10.0
+        ],
+        "series": "custom",
+        "designation": "Custom 11.8x3x80",
+        "modeled": true,
+        "hand": "right",
+        "starts": 1,
+        "tip": "start",
+        "name": "coupon c0.2 bolt thread",
+        "from": [
+          78.0,
+          0.0,
+          16.0
+        ]
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          78.0,
+          26.0,
+          0.0
+        ],
+        "axis": "Z",
+        "diameter": 20.0,
+        "height": 8.0,
+        "operation": "new",
+        "body_name": "coupon c0.2 nut",
+        "name": "coupon c0.2 nut blank"
+      }
+    },
+    {
+      "command": "solid.hole",
+      "params": {
+        "position": [
+          78.0,
+          26.0,
+          8.0
+        ],
+        "diameter": 9.965,
+        "thread": "Custom 12.2x3x80",
+        "modeled": true,
+        "name": "coupon c0.2 nut thread"
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          104.0,
+          0.0,
+          0.0
+        ],
+        "axis": "Z",
+        "diameter": 20.0,
+        "height": 4.0,
+        "operation": "new",
+        "body_name": "coupon c0.25 bolt",
+        "name": "coupon c0.25 bolt head"
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          104.0,
+          0.0,
+          4.0
+        ],
+        "axis": "Z",
+        "diameter": 12.0,
+        "height": 12.0,
+        "operation": "join",
+        "name": "coupon c0.25 bolt shaft"
+      }
+    },
+    {
+      "command": "solid.thread",
+      "params": {
+        "face": [
+          110.0,
+          0.0,
+          10.0
+        ],
+        "series": "custom",
+        "designation": "Custom 11.75x3x80",
+        "modeled": true,
+        "hand": "right",
+        "starts": 1,
+        "tip": "start",
+        "name": "coupon c0.25 bolt thread",
+        "from": [
+          104.0,
+          0.0,
+          16.0
+        ]
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          104.0,
+          26.0,
+          0.0
+        ],
+        "axis": "Z",
+        "diameter": 20.0,
+        "height": 8.0,
+        "operation": "new",
+        "body_name": "coupon c0.25 nut",
+        "name": "coupon c0.25 nut blank"
+      }
+    },
+    {
+      "command": "solid.hole",
+      "params": {
+        "position": [
+          104.0,
+          26.0,
+          8.0
+        ],
+        "diameter": 10.015,
+        "thread": "Custom 12.25x3x80",
+        "modeled": true,
+        "name": "coupon c0.25 nut thread"
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          130.0,
+          0.0,
+          0.0
+        ],
+        "axis": "Z",
+        "diameter": 20.0,
+        "height": 4.0,
+        "operation": "new",
+        "body_name": "coupon c0.3 bolt",
+        "name": "coupon c0.3 bolt head"
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          130.0,
+          0.0,
+          4.0
+        ],
+        "axis": "Z",
+        "diameter": 12.0,
+        "height": 12.0,
+        "operation": "join",
+        "name": "coupon c0.3 bolt shaft"
+      }
+    },
+    {
+      "command": "solid.thread",
+      "params": {
+        "face": [
+          136.0,
+          0.0,
+          10.0
+        ],
+        "series": "custom",
+        "designation": "Custom 11.7x3x80",
+        "modeled": true,
+        "hand": "right",
+        "starts": 1,
+        "tip": "start",
+        "name": "coupon c0.3 bolt thread",
+        "from": [
+          130.0,
+          0.0,
+          16.0
+        ]
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          130.0,
+          26.0,
+          0.0
+        ],
+        "axis": "Z",
+        "diameter": 20.0,
+        "height": 8.0,
+        "operation": "new",
+        "body_name": "coupon c0.3 nut",
+        "name": "coupon c0.3 nut blank"
+      }
+    },
+    {
+      "command": "solid.hole",
+      "params": {
+        "position": [
+          130.0,
+          26.0,
+          8.0
+        ],
+        "diameter": 10.065,
+        "thread": "Custom 12.3x3x80",
+        "modeled": true,
+        "name": "coupon c0.3 nut thread"
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          156.0,
+          0.0,
+          0.0
+        ],
+        "axis": "Z",
+        "diameter": 20.0,
+        "height": 4.0,
+        "operation": "new",
+        "body_name": "coupon c0.35 bolt",
+        "name": "coupon c0.35 bolt head"
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          156.0,
+          0.0,
+          4.0
+        ],
+        "axis": "Z",
+        "diameter": 12.0,
+        "height": 12.0,
+        "operation": "join",
+        "name": "coupon c0.35 bolt shaft"
+      }
+    },
+    {
+      "command": "solid.thread",
+      "params": {
+        "face": [
+          162.0,
+          0.0,
+          10.0
+        ],
+        "series": "custom",
+        "designation": "Custom 11.65x3x80",
+        "modeled": true,
+        "hand": "right",
+        "starts": 1,
+        "tip": "start",
+        "name": "coupon c0.35 bolt thread",
+        "from": [
+          156.0,
+          0.0,
+          16.0
+        ]
+      }
+    },
+    {
+      "command": "solid.cylinder",
+      "params": {
+        "base": [
+          156.0,
+          26.0,
+          0.0
+        ],
+        "axis": "Z",
+        "diameter": 20.0,
+        "height": 8.0,
+        "operation": "new",
+        "body_name": "coupon c0.35 nut",
+        "name": "coupon c0.35 nut blank"
+      }
+    },
+    {
+      "command": "solid.hole",
+      "params": {
+        "position": [
+          156.0,
+          26.0,
+          8.0
+        ],
+        "diameter": 10.115,
+        "thread": "Custom 12.35x3x80",
+        "modeled": true,
+        "name": "coupon c0.35 nut thread"
+      }
+    }
+  ]
+}

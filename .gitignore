@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+*.sc
+thread_settings.json

@@ -1,0 +1,11 @@
+{
+  "name": "solidcraft-fdm-threads",
+  "owner": { "name": "kstimp" },
+  "plugins": [
+    {
+      "name": "solidcraft-fdm-threads",
+      "source": "./",
+      "description": "FDM-printable threads for SolidCraft with named fits and a calibration coupon."
+    }
+  ]
+}

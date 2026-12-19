@@ -1,0 +1,41 @@
+---
+name: printed-threads
+description: Add FDM-printable threads (bolt, nut, tapped hole, threaded boss) in SolidCraft with clearance set by named fits (press, snug, free). Use when a design needs threads that will be 3D printed.
+---
+
+# Printed threads
+
+Threads for FDM printing need coarse pitch, steep flanks and clearance. Don't use standard ISO metric threads (M8x1.25 and so on): they print poorly.
+
+## Which entry
+
+| Need | Entry |
+|---|---|
+| One thread on an existing shaft or bore | `printed_thread` |
+| Matching bolt and nut, or bolt and tapped hole | `thread_pair` (preferred: the two parts always match) |
+| Tune clearances for a printer or material | `thread_coupon`, print it, then `thread_settings` |
+| Read or change the fit values | `thread_settings` |
+
+Build the batch with `python scripts/make_thread_batch.py <entry> --params '<json>'` (the script is in this skill's folder; it needs Python 3.10+ and nothing else). Each entry returns `{batch, result}`. Run `batch` with `solidcraft-cli eval`. Use `result` to check the output.
+
+## Defaults
+
+- Profile: custom symmetric V at 80° included angle. Allowed range is 60 to 90°.
+- Pitch: 3 mm. Keep pitch at 2 mm or more on a 0.4 mm nozzle (the minimum is 5x the nozzle).
+- Fit: `snug`. Clearance per part, applied to the diameter: press 0.10, snug 0.20, free 0.30 mm. A bolt and nut at `snug` leave a 0.4 mm diametral gap in total.
+- Starts: 1. Use 2 to 4 only for fast-travel threads. Lead = starts × pitch.
+- Tip: chamfered start on external threads, none on internal.
+
+## Gotchas
+
+- Always use `modeled: true`. A cosmetic thread prints as a plain cylinder. The generator always sets it.
+- Print orientation decides flank overhang: 90 − |angle/2 − φ|, where φ is the angle between the thread axis and the build axis. With the axis vertical, 80° gives 50° (OK), 60° gives 60° (marginal), and Tr/Acme (30°) gives 75° (poor). Pass `print_axis` and `thread_axis` so the warning is correct.
+- The generator can't read face sizes yet, so pass `diameter`.
+- On a blind tapped hole, set `to_bottom: true`. Otherwise the last turns are cut short.
+- Name features uniquely. Read `created` / `created_bodies` from SolidCraft replies rather than counting ids.
+- `thread_pair` only emits the `inspect.clearance` step when you pass `bolt_body` and `nut_body` (body names, not feature names).
+- A seated bolt and nut overlap unless their helices are in phase. Set the nut's `from` and `offset` to line them up, and check the result with a section view. `inspect.clearance` can abort with "intersection loop is left open" even when they are in phase.
+- `parameters.add` errors if the parameter already exists. Pass `--no-params` after the first run in a design.
+- `solid.hole` without `targets` cuts every body in line with a through hole. Keep other bodies out of its path.
+- In `baked` mode (the only working mode: SolidCraft rejects expressions in a designation), changing `thread_clearance_*` does **not** rebuild existing threads. Re-run the entry or use `timeline.edit`.
+- Use `find_commands` with a narrow query. The unfiltered list is over 100 KB.

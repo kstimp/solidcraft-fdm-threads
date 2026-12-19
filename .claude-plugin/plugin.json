@@ -1,0 +1,16 @@
+{
+  "name": "solidcraft-fdm-threads",
+  "version": "0.1.0",
+  "description": "FDM-printable threads for SolidCraft: bolts, nuts and tapped holes with clearance set by named fits (press, snug, free), plus a calibration coupon.",
+  "keywords": [
+    "solidcraft",
+    "cad",
+    "3d-printing",
+    "fdm",
+    "threads"
+  ],
+  "repository": "https://github.com/kstimp/solidcraft-fdm-threads",
+  "author": {
+    "name": "kstimp"
+  }
+}
