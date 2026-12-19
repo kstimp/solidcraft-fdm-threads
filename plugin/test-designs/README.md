@@ -1,0 +1,11 @@
+# Test designs
+
+Command scripts for the designs that `plugin/solidcraft-fdm-threads/tests/*.json` cases open. Rebuild them with:
+
+```bash
+solidcraft-cli run plugin/test-designs/shaft.json --save plugin/solidcraft-fdm-threads/tests/shaft.sc
+solidcraft-cli run plugin/test-designs/pair.json --save plugin/solidcraft-fdm-threads/tests/pair.sc
+```
+
+- `shaft.sc`: body `Shaft`, a 20 mm × 20 mm cylinder at the origin. Its side face is index 0.
+- `pair.sc`: body `Bolt`, a 20 mm × 20 mm cylinder at the origin, and body `Nut`, a 30 mm × 10 mm ring with a 20 mm bore at x = 40.

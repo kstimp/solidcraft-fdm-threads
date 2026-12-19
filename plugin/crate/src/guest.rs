@@ -12,8 +12,10 @@ const SETTINGS_KEY: &str = "settings";
 
 struct Plugin;
 
+/// SolidCraft shows only `reason` to the user, so it names the field too.
 fn invalid(e: InputError) -> PluginError {
-    PluginError::InvalidInput(FieldFailure { field: e.field, reason: e.reason })
+    let reason = format!("{}: {}", e.field, e.reason);
+    PluginError::InvalidInput(FieldFailure { field: e.field, reason })
 }
 
 fn load_settings() -> Result<Settings, PluginError> {
@@ -60,12 +62,11 @@ impl exports::craft::plugin::entry::Guest for Plugin {
             let id = c["command"].as_str().unwrap_or_default();
             let args = c["params"].to_string();
             if id == "inspect.clearance" {
-                // VERIFY: whether SolidCraft still discards the run when a caught command error
-                // happens here. If it does, pass check=false and run inspect.clearance yourself.
-                match commands::run(id, &args) {
-                    Ok(reply) => ran.push(json!({"command": id, "reply": parse(&reply)})),
-                    Err(e) => warnings.push(format!("inspect.clearance failed: {e:?}")),
-                }
+                // A failed command discards the whole run even if caught, so this is not caught.
+                // What matters is the reply: overlaps, and pairs the kernel could not check.
+                let reply = parse(&commands::run(id, &args)?);
+                warnings.extend(clearance_warnings(&reply));
+                ran.push(json!({"command": id, "reply": reply}));
                 continue;
             }
             let reply = parse(&commands::run(id, &args)?);
@@ -91,6 +92,24 @@ impl exports::craft::plugin::entry::Guest for Plugin {
         }
         Ok(result.to_string())
     }
+}
+
+/// Turns an `inspect.clearance` reply into warnings. Two threaded bodies placed one inside
+/// the other overlap unless their helices happen to be in phase; parts printed apart are fine.
+fn clearance_warnings(reply: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for o in reply.get("overlaps").and_then(Value::as_array).into_iter().flatten() {
+        let vol = o.get("volume_mm3").and_then(Value::as_f64).unwrap_or(0.0);
+        out.push(format!(
+            "{} and {} overlap by {:.1} mm3 as placed: their helices are out of phase. Printed separately they still fit.",
+            o["a"].as_str().unwrap_or("?"), o["b"].as_str().unwrap_or("?"), vol));
+    }
+    for u in reply.get("unchecked").and_then(Value::as_array).into_iter().flatten() {
+        out.push(format!(
+            "clearance between {} and {} could not be checked: {}",
+            u["a"].as_str().unwrap_or("?"), u["b"].as_str().unwrap_or("?"), u["reason"].as_str().unwrap_or("")));
+    }
+    out
 }
 
 fn parse(reply: &str) -> Value {

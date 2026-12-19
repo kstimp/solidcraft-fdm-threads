@@ -1,0 +1,13 @@
+{
+  "entry": "thread-pair",
+  "design": "pair.sc",
+  "params": {
+    "bolt_face": [{"type": "face", "body": "Bolt", "point": [10, 0, 10]}],
+    "nut_face": [{"type": "face", "body": "Nut", "point": [50, 0, 5]}],
+    "diameter": 20
+  },
+  "expect": {
+    "reply": {"result": {"bolt": {"major_d": 19.8}, "nut": {"major_d": 20.2}, "diametral_gap_mm": 0.4}},
+    "model": {"body_count": 2}
+  }
+}

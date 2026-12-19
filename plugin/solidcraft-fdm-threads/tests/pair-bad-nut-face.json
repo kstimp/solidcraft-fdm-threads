@@ -1,0 +1,10 @@
+{
+  "entry": "thread-pair",
+  "design": "pair.sc",
+  "params": {
+    "bolt_face": [{"type": "face", "body": "Bolt", "point": [10, 0, 10]}],
+    "nut_face": [{"type": "face", "point": [80, 0, 5]}],
+    "diameter": 20
+  },
+  "expect": {"error": "any"}
+}

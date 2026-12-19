@@ -1,0 +1,9 @@
+{
+  "entry": "printed-thread",
+  "design": "shaft.sc",
+  "params": {"face": [{"type": "face", "body": "Shaft", "point": [10, 0, 10]}], "kind": "external", "diameter": 20},
+  "expect": {
+    "reply": {"result": {"kind": "external", "major_d": 19.8, "clearance_mm": 0.2}},
+    "model": {"body_count": 1}
+  }
+}

@@ -653,9 +653,12 @@ fn tapped_hole(ctx: &mut Ctx, position: Value, depth: Option<Value>, t: &ThreadI
     hp.insert("thread".into(), json!(designation(t.d, r.c, 1.0, r.pitch, r.angle)));
     hp.insert("modeled".into(), json!(true));
     hp.insert("name".into(), json!(feature));
-    if t.hand != "right" || t.starts != 1 {
+    // solid.hole takes `hand` but ignores `starts`, so a multi-start tapped hole is refused.
+    if t.starts != 1 {
+        return Err(InputError::new("starts", "a tapped hole has one start; thread a nut bore (nut_face) for more"));
+    }
+    if t.hand != "right" {
         hp.insert("hand".into(), json!(t.hand));
-        hp.insert("starts".into(), json!(t.starts));
     }
     if let Some(d) = depth {
         hp.insert("depth".into(), d);
@@ -875,6 +878,21 @@ mod tests {
         assert_eq!(fmt(0.05), "0.05");
         assert_eq!(fmt(-0.00001), "0");
         assert_eq!(fmt(100.0), "100");
+    }
+
+    #[test]
+    fn tapped_hole_refuses_several_starts() {
+        let base = json!({"bolt_face": [0, 0, 0], "hole_position": [30, 0, 10], "depth": 15, "diameter": 20});
+        let mut two = base.clone();
+        two["starts"] = json!(2);
+        let e = plan("thread_pair", &two, &Settings::default(), &mut NoModel).err().unwrap();
+        assert_eq!(e.field, "starts");
+        let mut left = base;
+        left["hand"] = json!("left");
+        let p = plan("thread_pair", &left, &Settings::default(), &mut NoModel).unwrap();
+        let hole = p.commands.iter().find(|c| c["command"] == "solid.hole").unwrap();
+        assert_eq!(hole["params"]["hand"], "left");
+        assert!(hole["params"].get("starts").is_none());
     }
 
     #[test]

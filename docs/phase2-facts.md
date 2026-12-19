@@ -35,11 +35,18 @@ Sources: SolidCraft's plugin docs and WIT, as copied from the local SolidCraft i
 - **The coupon dialog** takes `clearance_start`, `clearance_step` and `count`, since a number list can't be drawn. Programs can still pass `clearances`.
 - **wit-bindgen 0.64** is the first release I found that parses this WIT (`series-1` style names). 0.36 to 0.46 reject it.
 
-## Still to verify on a machine with SolidCraft
+## Checked in SolidCraft (solidcraft-cli 0.68.0, Windows)
 
-1. `solidcraft-cli plugin check plugin/solidcraft-fdm-threads` is clean, in particular for the `updates` field, `unit`, `x-solidcraft-submit-label` and the selection fields.
-2. `solidcraft-cli plugin test plugin/solidcraft-fdm-threads` passes, and the coupon builds 14 bodies.
-3. The `model.faces` reply shape, which `face_diameter` in `plugin/crate/src/guest.rs` parses on a guess.
-4. Whether a pick given by a program without `body`/`index` (`[{"type": "face", "point": [...]}]`) passes the host's checks.
-5. Whether a caught `inspect.clearance` error still poisons the run. If it does, `thread_pair` needs `check: false` and a separate clearance call.
-6. Test cases that need a design: a shaft for `printed_thread`, and a bolt and nut for `thread_pair`. Make them with `solidcraft-cli run <script> --save tests/<name>.json` and reference them with `"design"`.
+`solidcraft-cli plugin check` is clean and `plugin test --require-cases` passes every case in `plugin/solidcraft-fdm-threads/tests/`.
+
+1. **Entry names** must be lowercase letters, digits and dashes. The first build used `printed_thread` and failed the check, so the manifest names are `printed-thread`, `thread-pair`, `thread-coupon` and `thread-settings`. The planner keeps the generator's underscore names; `manifest::entry_name` and `core_name` translate.
+2. **Manifest fields** `updates`, `unit`, `x-solidcraft-submit-label`, `x-solidcraft-field-order` and the selection fields all pass the check.
+3. **`model.faces`** replies `{"body", "faces": [{"index", "name", "surface_type", "cylinder": {"origin", "axis", "radius"}, ...}]}`. `face_diameter` reads `cylinder.radius` of the face with the pick's `index` (case `thread-auto-diameter`).
+4. **A pick with only a point** (`[{"type": "face", "point": [...]}]`) is accepted (case `thread-point-pick`).
+5. **A failed command discards the whole run, even when the guest catches it** (plugin-runtime.md: "a refused call, trap, invalid result or exceeded budget discards the transaction, including errors caught by the guest"). `inspect.clearance` is therefore not caught. Its `overlaps` and `unchecked` become warnings. With the bolt and nut modeled apart it runs inside the same transaction and the run commits (case `thread-pair-parts`).
+6. **A bad nut face fails the pair run and leaves the design unchanged** (case `pair-bad-nut-face`: the run errors and no design is written).
+7. **The coupon** builds 14 bodies (case `coupon-default`).
+8. **`solid.hole`** takes `hand` but silently ignores `starts` (a `starts: 2` hole reports `starts: 1` in `model.threads`). Multi-start tapped holes are refused with an error on `starts`, in the plugin and the generator.
+9. **`invalid-input`'s `reason` is the only text the user sees**, so the plugin writes it as `<field>: <reason>`.
+
+Test designs for the cases are in `plugin/solidcraft-fdm-threads/tests/*.sc`, built from `plugin/test-designs/`.
