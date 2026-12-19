@@ -9,10 +9,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - run: python -m unittest discover -s tests -v
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -24,21 +20,17 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME#v}"
           for v in \
-            "$(python3 -c 'import json;print(json.load(open("plugin/solidcraft-fdm-threads/plugin.json"))["version"])')" \
-            "$(python3 -c 'import json;print(json.load(open(".claude-plugin/plugin.json"))["version"])')" \
-            "$(python3 -c 'import json;print(json.load(open("solidcraft-workshop.json"))["version"])')"; do
+            "$(jq -r .version plugin/solidcraft-fdm-threads/plugin.json)" \
+            "$(jq -r .version .claude-plugin/plugin.json)" \
+            "$(jq -r .version solidcraft-workshop.json)"; do
             if [ "$v" != "$tag" ]; then echo "version $v does not match tag $GITHUB_REF_NAME" >&2; exit 1; fi
           done
           # The Workshop lists a release by the asset this file names.
-          python3 - "$tag" <<'PY'
-          import json, sys
-          tag = sys.argv[1]
-          files = json.load(open("solidcraft-workshop.json"))["files"]
-          want = f"solidcraft-fdm-threads-{tag}.zip"
-          assets = [f.get("asset") for f in files if f["role"] == "package"]
-          if assets != [want]:
-              sys.exit(f"solidcraft-workshop.json: the package asset is {assets}, expected [{want!r}]")
-          PY
+          assets="$(jq -c '[.files[] | select(.role == "package") | .asset]' solidcraft-workshop.json)"
+          want="[\"solidcraft-fdm-threads-$tag.zip\"]"
+          if [ "$assets" != "$want" ]; then
+            echo "solidcraft-workshop.json: the package asset is $assets, expected $want" >&2; exit 1
+          fi
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

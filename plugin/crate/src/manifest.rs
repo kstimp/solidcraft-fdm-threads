@@ -17,7 +17,7 @@ pub const COMMANDS: &[&str] = &[
 ];
 
 /// SolidCraft entry names allow only lowercase letters, digits and dashes, so the
-/// generator's `printed_thread` is the plugin entry `printed-thread`.
+/// planner's `printed_thread` is the plugin entry `printed-thread`.
 pub fn entry_name(core_name: &str) -> String {
     core_name.replace('_', "-")
 }
@@ -94,7 +94,8 @@ fn property(f: &Field) -> Value {
     Value::Object(p)
 }
 
-fn input_schema(entry: &str, fields: &[Field]) -> Value {
+/// One task entry's input schema, as SolidCraft and agents see it.
+pub fn input_schema(entry: &str, fields: &[Field]) -> Value {
     let mut props = Map::new();
     let mut required = Vec::new();
     for f in fields.iter().filter(|f| !f.hidden) {

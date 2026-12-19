@@ -16,7 +16,17 @@ Threads for FDM printing need coarse pitch, steep flanks and clearance. Don't us
 | Tune clearances for a printer or material | `thread_coupon`, print it, then `thread_settings` |
 | Read or change the fit values | `thread_settings` |
 
-If the SolidCraft plugin `solidcraft-fdm-threads` is installed, call its tools instead (`solidcraft-fdm-threads.printed-thread`, `.thread-pair`, `.thread-coupon`, `.thread-settings`; dashes, not underscores): same inputs, faces given as picks (`[{"type": "face", "body": ..., "index": ..., "point": [x, y, z]}]`), `diameter` optional with a pick, and one undo step per call. Otherwise, build the batch with `python scripts/make_thread_batch.py <entry> --params '<json>'` (the script is in this skill's folder; it needs Python 3.10+ and nothing else). Each entry returns `{batch, result}`. Run `batch` with `solidcraft-cli eval` (or `solidcraft-cli run FILE --save design.sc` to keep it). Use `result` to check the output.
+If the SolidCraft plugin `solidcraft-fdm-threads` is installed, call its tools (`solidcraft-fdm-threads.printed-thread`, `.thread-pair`, `.thread-coupon`, `.thread-settings`; dashes, not underscores): same inputs, faces given as picks (`[{"type": "face", "body": ..., "index": ..., "point": [x, y, z]}]`), `diameter` optional with a pick, and one undo step per call.
+
+Headless, a `solidcraft-cli` script can run the plugin package folder too: `plugin.inspect {"path": DIR}` returns an `approval` hash, then `plugin.run {"path": DIR, "approval": HASH, "entry": "thread-coupon", "params": {...}}`.
+
+Otherwise build a command batch with the `fdm-threads` generator, the plugin's own planner as a command-line tool. It needs Rust (rustup); the first run compiles it:
+
+```
+cargo run -q --release --manifest-path <this skill's folder>/../../plugin/crate/Cargo.toml --bin fdm-threads -- <entry> --params '<json>'
+```
+
+It prints `{batch, result}`, or with `-o FILE` writes the batch and prints `result`; `--run` then passes it to `solidcraft-cli eval` (`--save design.sc` to keep it). `batch --params '[{"entry", "params"}, ...]'` makes one batch of several entries, and `schema` prints the input schemas. Bad input prints `{"error": {"field", "message"}}` and exits 2. Use `result` to check the output.
 
 ## Defaults
 
@@ -28,7 +38,7 @@ If the SolidCraft plugin `solidcraft-fdm-threads` is installed, call its tools i
 
 ## Gotchas
 
-- Always use `modeled: true`. A cosmetic thread prints as a plain cylinder. The generator always sets it.
+- Always use `modeled: true`. A cosmetic thread prints as a plain cylinder. The plugin and the generator always set it.
 - Print orientation decides flank overhang: 90 − |angle/2 − φ|, where φ is the angle between the thread axis and the build axis. With the axis vertical, 80° gives 50° (OK), 60° gives 60° (marginal), and Tr/Acme (30°) gives 75° (poor). Pass `print_axis` and `thread_axis` so the warning is correct.
 - The generator can't read face sizes, so pass `diameter`. The plugin reads it from a pick that has `body` and `index`.
 - On a blind tapped hole, set `to_bottom: true`. Otherwise the last turns are cut short.
@@ -36,7 +46,6 @@ If the SolidCraft plugin `solidcraft-fdm-threads` is installed, call its tools i
 - The generator's `thread_pair` only emits the `inspect.clearance` step when you pass `bolt_body` and `nut_body` (body names, not feature names). The plugin takes them from the picks.
 - A bolt modeled inside its nut shows as overlapping in `inspect.clearance` unless the helices happen to be in phase. That doesn't matter for printed parts. Model the parts apart for a clean check, or line the nut up with `from` and `offset`.
 - Tapped holes take one start (`solid.hole` ignores `starts`); `starts > 1` with `hole_position` is refused. Thread a nut bore instead.
-- `parameters.add` errors if the parameter already exists. Pass `--no-params` after the first run in a design.
 - `solid.hole` without `targets` cuts every body in line with a through hole. Keep other bodies out of its path.
-- In `baked` mode (the only working mode: SolidCraft rejects expressions in a designation), changing `thread_clearance_*` does **not** rebuild existing threads. Re-run the entry or use `timeline.edit`.
+- The fit table lives in user settings (the plugin) or `./thread_settings.json` (the generator, `--settings` to change), not in document parameters: SolidCraft rejects expressions in a designation, so changing a fit does **not** rebuild existing threads. Re-run the entry or use `timeline.edit`.
 - Use `find_commands` with a narrow query. The unfiltered list is over 100 KB.

@@ -1,8 +1,8 @@
 //! Input checking, thread geometry and command planning. No host calls happen here.
 //!
-//! Behaviour mirrors the Python reference generator; `tests/parity.rs` checks it against the
-//! golden fixtures in the repository's `tests/fixtures/`. Differences from Python, all
-//! deliberate:
+//! Used by the plugin (`guest`) and the `fdm-threads` command line. `tests/fixtures.rs` checks it
+//! against the golden fixtures in the repository's `tests/fixtures/`, which began as outputs of the
+//! original Python generator. Differences from that generator, all deliberate:
 //! - Faces and points can be viewport picks (`[{"type":"face","body":..,"index":..,"point":[..]}]`)
 //!   as well as plain `[x, y, z]` points. A pick's body name fills `bolt_body` / `nut_body`.
 //! - `diameter` may be left out when the face is a pick: the host reads it from the face.
@@ -80,7 +80,7 @@ impl Settings {
         }
     }
 
-    /// Same shape as the Python generator's `thread_settings.json`. Unknown or bad values
+    /// The shape of `thread_settings.json` and the user-storage record. Unknown or bad values
     /// fall back to the defaults, so a damaged store never blocks the plugin.
     pub fn from_json(v: &Value) -> Self {
         let mut s = Settings::default();
@@ -1202,28 +1202,64 @@ fn plan_thread_coupon(ctx: &mut Ctx, p: &Params) -> R<Value> {
     }))
 }
 
+fn plan_into(ctx: &mut Ctx, entry: &str, params: &Value, model: &mut dyn Model) -> R<Value> {
+    let p = validate(entry, params)?;
+    match entry {
+        "printed_thread" => plan_printed_thread(ctx, &p, model),
+        "thread_pair" => plan_thread_pair(ctx, &p, model),
+        "thread_coupon" => plan_thread_coupon(ctx, &p),
+        _ => Err(InputError::new(
+            "entry",
+            format!("'{entry}' is not a modelling entry"),
+        )),
+    }
+}
+
 /// Plan an edit entry: validate, read the model where needed, list the commands.
 pub fn plan(entry: &str, params: &Value, s: &Settings, model: &mut dyn Model) -> R<Plan> {
-    let p = validate(entry, params)?;
     let mut ctx = Ctx {
         s,
         commands: Vec::new(),
         names: HashSet::new(),
     };
-    let result = match entry {
-        "printed_thread" => plan_printed_thread(&mut ctx, &p, model)?,
-        "thread_pair" => plan_thread_pair(&mut ctx, &p, model)?,
-        "thread_coupon" => plan_thread_coupon(&mut ctx, &p)?,
-        _ => {
-            return Err(InputError::new(
-                "entry",
-                format!("'{entry}' is not a modelling entry"),
-            ))
-        }
-    };
+    let result = plan_into(&mut ctx, entry, params, model)?;
     Ok(Plan {
         commands: ctx.commands,
         result,
+    })
+}
+
+/// Plan several entries as one batch (one undo step). `items` is `[{"entry", "params"}, ...]`;
+/// feature names stay unique across them, and the result is the list of each entry's result.
+/// An error's field is prefixed with the item, as in `items[1].kind`.
+pub fn plan_many(items: &Value, s: &Settings, model: &mut dyn Model) -> R<Plan> {
+    let list = items
+        .as_array()
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| InputError::new("items", "expected a non-empty list of {entry, params}"))?;
+    let mut ctx = Ctx {
+        s,
+        commands: Vec::new(),
+        names: HashSet::new(),
+    };
+    let mut results = Vec::new();
+    for (i, it) in list.iter().enumerate() {
+        let entry = it.get("entry").and_then(Value::as_str).ok_or_else(|| {
+            InputError::new(
+                format!("items[{i}]"),
+                "expected {\"entry\": ..., \"params\": {...}}",
+            )
+        })?;
+        let params = it.get("params").cloned().unwrap_or_else(|| json!({}));
+        let r = plan_into(&mut ctx, entry, &params, model).map_err(|e| InputError {
+            field: format!("items[{i}].{}", e.field),
+            reason: e.reason,
+        })?;
+        results.push(r);
+    }
+    Ok(Plan {
+        commands: ctx.commands,
+        result: Value::Array(results),
     })
 }
 
@@ -1276,7 +1312,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fmt_matches_python() {
+    fn fmt_trims_zeros() {
         assert_eq!(fmt(19.8), "19.8");
         assert_eq!(fmt(20.0), "20");
         assert_eq!(fmt(0.05), "0.05");
