@@ -23,26 +23,24 @@ fn load_settings() -> Result<Settings, PluginError> {
     })
 }
 
-/// Reads face diameters through `model.faces`.
-// VERIFY: the reply shape of model.faces. This accepts a list of faces under "faces" (or the
-// reply itself), matched by "index" (else list position), with "radius" or "diameter".
+/// Reads face diameters through `model.faces`, whose reply is
+/// `{"body", "faces": [{"index", "surface_type", "cylinder": {"origin", "axis", "radius"}, ...}]}`.
 struct Host;
 impl Model for Host {
     fn face_diameter(&mut self, body: &str, index: i64, _point: [f64; 3]) -> Option<f64> {
         let reply = commands::run("model.faces", &json!({"body": body}).to_string()).ok()?;
         let v: Value = serde_json::from_str(&reply).ok()?;
-        let faces = v.get("faces").unwrap_or(&v).as_array()?;
-        let face = faces.iter().find(|f| f.get("index").and_then(Value::as_i64) == Some(index))
-            .or_else(|| faces.get(usize::try_from(index).ok()?))?;
-        let num = |k: &str| face.get(k).and_then(Value::as_f64)
-            .or_else(|| face.get("surface").and_then(|s| s.get(k)).and_then(Value::as_f64));
-        num("diameter").or_else(|| num("radius").map(|r| 2.0 * r)).filter(|d| *d > 0.0)
+        let face = v.get("faces")?.as_array()?.iter()
+            .find(|f| f.get("index").and_then(Value::as_i64) == Some(index))?;
+        let r = face.get("cylinder")?.get("radius")?.as_f64()?;
+        (r > 0.0).then_some(2.0 * r)
     }
 }
 
 impl exports::craft::plugin::entry::Guest for Plugin {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
         std::panic::set_hook(Box::new(|panic| log::log(Level::Error, &panic.to_string())));
+        let entry = crate::manifest::core_name(&entry);
         let params: Value = serde_json::from_str(&params)
             .map_err(|e| invalid(InputError::new("params", e.to_string())))?;
         let mut settings = load_settings()?;

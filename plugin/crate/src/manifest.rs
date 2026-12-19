@@ -10,6 +10,17 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Every command the plugin calls. Anything else is refused by SolidCraft.
 pub const COMMANDS: &[&str] = &["solid.thread", "solid.hole", "solid.cylinder", "inspect.clearance", "model.faces"];
 
+/// SolidCraft entry names allow only lowercase letters, digits and dashes, so the
+/// generator's `printed_thread` is the plugin entry `printed-thread`.
+pub fn entry_name(core_name: &str) -> String {
+    core_name.replace('_', "-")
+}
+
+/// The planner's name for a SolidCraft entry name.
+pub fn core_name(entry: &str) -> String {
+    entry.replace('-', "_")
+}
+
 fn property(f: &Field) -> Value {
     let mut p = Map::new();
     match f.kind {
@@ -97,7 +108,7 @@ fn input_schema(entry: &str, fields: &[Field]) -> Value {
 
 pub fn manifest() -> Value {
     let entries: Vec<Value> = ENTRIES.iter().map(|(name, fields)| {
-        json!({"name": name, "effect": "edit", "input_schema": input_schema(name, fields)})
+        json!({"name": entry_name(name), "effect": "edit", "input_schema": input_schema(name, fields)})
     }).collect();
     json!({
         "id": ID,

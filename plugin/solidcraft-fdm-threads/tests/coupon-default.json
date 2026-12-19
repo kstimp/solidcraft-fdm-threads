@@ -1,5 +1,5 @@
 {
-  "entry": "thread_coupon",
+  "entry": "thread-coupon",
   "params": {},
   "expect": {
     "reply": {"result": {"footprint_mm": [176, 46]}},

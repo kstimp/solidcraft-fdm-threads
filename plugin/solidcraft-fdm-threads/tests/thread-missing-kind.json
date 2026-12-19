@@ -1,5 +1,5 @@
 {
-  "entry": "printed_thread",
+  "entry": "printed-thread",
   "params": {"face": [{"type": "face", "point": [10, 0, 5]}], "diameter": 20},
   "expect": {"error": "invalid_input", "message": "kind"}
 }
