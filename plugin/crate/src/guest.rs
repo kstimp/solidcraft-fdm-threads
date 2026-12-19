@@ -31,8 +31,7 @@ fn load_settings() -> Result<Settings, PluginError> {
     })
 }
 
-/// Reads face diameters through `model.faces`, whose reply is
-/// `{"body", "faces": [{"index", "surface_type", "cylinder": {"origin", "axis", "radius"}, ...}]}`.
+/// Reads face geometry through `model.faces` and viewport picks through `selection.get`.
 struct Host;
 impl Model for Host {
     fn face_diameter(&mut self, body: &str, index: i64, _point: [f64; 3]) -> Option<f64> {
@@ -45,6 +44,46 @@ impl Model for Host {
             .find(|f| f.get("index").and_then(Value::as_i64) == Some(index))?;
         let r = face.get("cylinder")?.get("radius")?.as_f64()?;
         (r > 0.0).then_some(2.0 * r)
+    }
+
+    fn resolve_face_ref(&mut self, body: &str, face_name: &str) -> Option<(i64, [f64; 3])> {
+        let reply = commands::run("model.faces", &json!({"body": body}).to_string()).ok()?;
+        let v: Value = serde_json::from_str(&reply).ok()?;
+        let face = v
+            .get("faces")?
+            .as_array()?
+            .iter()
+            .find(|f| f.get("name").and_then(Value::as_str) == Some(face_name))?;
+        let index = face.get("index")?.as_i64()?;
+        let pts = face.get("point")?.as_array()?;
+        if pts.len() != 3 {
+            return None;
+        }
+        Some((
+            index,
+            [pts[0].as_f64()?, pts[1].as_f64()?, pts[2].as_f64()?],
+        ))
+    }
+
+    fn selected_faces(&mut self) -> Vec<Value> {
+        let Ok(reply) = commands::run("selection.get", "{}") else {
+            return Vec::new();
+        };
+        let Ok(v) = serde_json::from_str::<Value>(&reply) else {
+            return Vec::new();
+        };
+        v.get("items")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|item| {
+                item.get("type")
+                    .or_else(|| item.get("kind"))
+                    .and_then(Value::as_str)
+                    == Some("face")
+            })
+            .cloned()
+            .collect()
     }
 }
 

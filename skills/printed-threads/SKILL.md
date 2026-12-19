@@ -16,7 +16,25 @@ Threads for FDM printing need coarse pitch, steep flanks and clearance. Don't us
 | Tune clearances for a printer or material | `thread_coupon`, print it, then `thread_settings` |
 | Read or change the fit values | `thread_settings` |
 
-If the SolidCraft plugin `solidcraft-fdm-threads` is installed, call its tools (`solidcraft-fdm-threads.printed-thread`, `.thread-pair`, `.thread-coupon`, `.thread-settings`; dashes, not underscores): same inputs, faces given as picks (`[{"type": "face", "body": ..., "index": ..., "point": [x, y, z]}]`), `diameter` optional with a pick, and one undo step per call.
+If the SolidCraft plugin `solidcraft-fdm-threads` is installed, call its tools (`solidcraft-fdm-threads.printed-thread`, `.thread-pair`, `.thread-coupon`, `.thread-settings`; dashes, not underscores):
+
+1. Fetch the `approval` hash with `call_command {"id": "plugin.tools", "params": {"name": "solidcraft-fdm-threads.printed-thread"}}`.
+2. Call the tool with `approval` and the entry's inputs nested inside an inner `"params"` object (fields placed flat alongside `approval` are ignored by SolidCraft):
+
+```json
+{
+  "id": "solidcraft-fdm-threads.printed-thread",
+  "params": {
+    "approval": "<hash from plugin.tools>",
+    "params": {
+      "face": [{"type": "face", "body": "Shaft", "index": 0, "point": [10, 0, 10]}],
+      "kind": "external"
+    }
+  }
+}
+```
+
+Faces can be standard picks (`[{"type": "face", "body": ..., "index": ..., "point": [x, y, z]}]`), `selection.get` items, `"Body/FaceName"` refs (`"Shaft/F1:side"`), or read from the active viewport selection with `"use_selection": true`. `diameter` is optional when `body` + `index`, a face ref, or `use_selection` is given. Each call is one undo step.
 
 Headless, a `solidcraft-cli` script can run the plugin package folder too: `plugin.inspect {"path": DIR}` returns an `approval` hash, then `plugin.run {"path": DIR, "approval": HASH, "entry": "thread-coupon", "params": {...}}`.
 

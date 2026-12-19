@@ -14,6 +14,7 @@ pub const COMMANDS: &[&str] = &[
     "solid.cylinder",
     "inspect.clearance",
     "model.faces",
+    "selection.get",
 ];
 
 /// SolidCraft entry names allow only lowercase letters, digits and dashes, so the
@@ -140,10 +141,13 @@ const TASKS: &[(&str, &str, &str)] = &[
     ("thread_settings", "Fit settings", "settings"),
 ];
 
-/// Fields the combined dialog leaves out: hidden ones, and `action` (the dialog updates the
-/// settings it is given, and reads them when it is given none).
+/// Fields the combined dialog leaves out: hidden ones, `use_selection` (the dialog uses
+/// viewport pick widgets directly), and `action` (the dialog updates the settings it is given,
+/// and reads them when it is given none).
 fn in_combined(entry: &str, f: &Field) -> bool {
-    !f.hidden && !(entry == "thread_settings" && f.name == "action")
+    !f.hidden
+        && f.name != "use_selection"
+        && !(entry == "thread_settings" && f.name == "action")
 }
 
 /// A field's key in the combined dialog: its own name where it means the same as in the first

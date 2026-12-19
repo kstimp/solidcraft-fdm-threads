@@ -259,3 +259,94 @@ fn cli_schema() {
     assert_eq!(req, ["face", "kind"]);
     assert_eq!(v.as_object().unwrap().len(), 4);
 }
+
+#[test]
+fn host_tool_path_with_pick_and_selection() {
+    // Runs only when both solidcraft-cli and the built plugin zip are available locally.
+    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let version = env!("CARGO_PKG_VERSION");
+    let zip = manifest_dir.join(format!("../solidcraft-fdm-threads-{version}.zip"));
+    let shaft = manifest_dir.join("../solidcraft-fdm-threads/tests/shaft.sc");
+    if !zip.exists() || Command::new("solidcraft-cli").arg("--version").output().is_err() {
+        return;
+    }
+    let plugins_dir = scratch("host-tool");
+    let run_script = |script: &Value, design: Option<&std::path::Path>| -> Value {
+        let mut cmd = Command::new("solidcraft-cli");
+        cmd.args(["run", "-", "--plugins-dir"])
+            .arg(&plugins_dir)
+            .args(["--keep-plugin-approvals", "--results", "--quiet"]);
+        if let Some(d) = design {
+            cmd.arg("--in").arg(d);
+        }
+        let mut child = cmd
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        use std::io::Write;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(script.to_string().as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        serde_json::from_str(&text).unwrap_or_else(|e| {
+            panic!("invalid JSON from solidcraft-cli ({e}): {text}\nstderr: {}", String::from_utf8_lossy(&out.stderr))
+        })
+    };
+
+    let installed = run_script(
+        &json!({"commands": [{"command": "plugin.install", "params": {"path": zip}}]}),
+        None,
+    );
+    let approval = installed[0]["approval"].as_str().expect("approval hash").to_string();
+
+    // 1. Flat params (missing inner `params` envelope) produce the diagnostic hint.
+    let flat = run_script(
+        &json!({"commands": [
+            {"command": "plugin.tools", "params": {"name": "solidcraft-fdm-threads.printed-thread"}},
+            {"command": "solidcraft-fdm-threads.printed-thread", "params": {
+                "approval": approval,
+                "face": [{"type": "face", "body": "Shaft", "index": 0, "point": [10, 0, 10]}],
+                "kind": "external"
+            }}
+        ]}),
+        Some(&shaft),
+    );
+    let err_msg = flat["error"]["error"].as_str().unwrap_or("");
+    assert!(err_msg.contains("received no keys"), "got: {err_msg}");
+
+    // 2. Proper {"approval", "params": {...}} envelope with a pick succeeds and auto-reads diameter.
+    let ok = run_script(
+        &json!({"commands": [
+            {"command": "plugin.tools", "params": {"name": "solidcraft-fdm-threads.printed-thread"}},
+            {"command": "solidcraft-fdm-threads.printed-thread", "params": {
+                "approval": approval,
+                "params": {
+                    "face": [{"type": "face", "body": "Shaft", "index": 0, "point": [10, 0, 10]}],
+                    "kind": "external"
+                }
+            }}
+        ]}),
+        Some(&shaft),
+    );
+    assert_eq!(ok[1]["result"]["major_d"], 19.8);
+
+    // 3. `use_selection: true` reads the current viewport selection via selection.get.
+    let sel = run_script(
+        &json!({"commands": [
+            {"command": "plugin.tools", "params": {"name": "solidcraft-fdm-threads.printed-thread"}},
+            {"command": "select.set", "params": {"items": [{"type": "face", "body": "Shaft", "index": 0}]}},
+            {"command": "solidcraft-fdm-threads.printed-thread", "params": {
+                "approval": approval,
+                "params": {"use_selection": true, "kind": "external"}
+            }}
+        ]}),
+        Some(&shaft),
+    );
+    assert_eq!(sel[2]["result"]["major_d"], 19.8);
+}

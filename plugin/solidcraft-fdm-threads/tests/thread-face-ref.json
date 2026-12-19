@@ -1,0 +1,9 @@
+{
+  "entry": "printed-thread",
+  "design": "shaft.sc",
+  "params": {"face": "Shaft/F1:side", "kind": "external"},
+  "expect": {
+    "reply": {"result": {"kind": "external", "major_d": 19.8, "clearance_mm": 0.2}},
+    "model": {"body_count": 1}
+  }
+}

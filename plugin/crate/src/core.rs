@@ -245,6 +245,9 @@ pub const PRINTED_THREAD: &[Field] = &[
     f("from", Kind::Pick(EDGE_FACE), "Start from").desc("A point near the end the thread starts at. Needed with offset, or when that end is not free."),
     f("offset", Kind::NumExpr, "Phase offset").mm().desc("Shifts the helix along the axis. Needs Start from."),
     f("name", Kind::Str, "Feature name"),
+    f("use_selection", Kind::Bool, "Use current selection")
+        .def("false")
+        .desc("Read the face from SolidCraft's current selection (selection.get) when face is omitted."),
 ];
 
 pub const THREAD_PAIR: &[Field] = &[
@@ -273,6 +276,9 @@ pub const THREAD_PAIR: &[Field] = &[
     f("check", Kind::Bool, "Check clearance")
         .def("true")
         .desc("Run inspect.clearance on the two bodies afterwards."),
+    f("use_selection", Kind::Bool, "Use current selection")
+        .def("false")
+        .desc("Read bolt_face (and nut_face if 2 faces are selected) from SolidCraft's current selection when omitted."),
 ];
 
 pub const THREAD_COUPON: &[Field] = &[
@@ -443,6 +449,8 @@ fn as_point(v: &Value) -> Option<[f64; 3]> {
 }
 
 /// `[x,y,z]`, a pick object, or a one-item list of picks -> (point, pick info).
+/// Accepts `type` or `kind` (as `selection.get` returns), and allows omitting both when a point
+/// is supplied directly (e.g. `{"body": "Shaft", "index": 0, "point": [x, y, z]}`).
 fn parse_pick(name: &str, v: &Value, accept: &[&str]) -> R<([f64; 3], PickRef)> {
     if let Some(p) = as_point(v) {
         return Ok((p, PickRef::default()));
@@ -460,15 +468,27 @@ fn parse_pick(name: &str, v: &Value, accept: &[&str]) -> R<([f64; 3], PickRef)> 
             ))
         }
     };
-    let t = item.get("type").and_then(Value::as_str).unwrap_or("");
-    if !accept.contains(&t) {
-        return Err(InputError::new(
-            name,
-            format!("expected a picked {}, got {t:?}", accept.join(" or ")),
-        ));
+    let explicit_kind = item
+        .get("type")
+        .or_else(|| item.get("kind"))
+        .and_then(Value::as_str);
+    if let Some(t) = explicit_kind {
+        if !accept.contains(&t) {
+            return Err(InputError::new(
+                name,
+                format!("expected a picked {}, got {t:?}", accept.join(" or ")),
+            ));
+        }
     }
     let point = item
         .get("point")
+        .or_else(|| {
+            if accept.contains(&"face") {
+                item.get("face")
+            } else {
+                None
+            }
+        })
         .and_then(as_point)
         .ok_or_else(|| InputError::new(name, "the pick has no point [x, y, z]"))?;
     let body = item.get("body").and_then(Value::as_str).map(String::from);
@@ -532,7 +552,19 @@ pub fn validate(entry: &str, params: &Value) -> R<Params> {
         let raw = obj.get(name).filter(|v| !v.is_null());
         let Some(v) = raw else {
             if fs.required {
-                return Err(InputError::new(name, "required"));
+                // Report which keys arrived so stripped or mis-nested envelopes are obvious.
+                let reason = if matches!(fs.kind, Kind::Pick(_)) {
+                    let mut received: Vec<&str> = obj.keys().map(String::as_str).collect();
+                    received.sort();
+                    if received.is_empty() {
+                        "required (received no keys; in SolidCraft call_command, pass entry inputs inside {\"approval\": \"...\", \"params\": {...}})".into()
+                    } else {
+                        format!("required (received: {})", received.join(", "))
+                    }
+                } else {
+                    "required".into()
+                };
+                return Err(InputError::new(name, reason));
             }
             if let Some(d) = fs.default {
                 out.v
@@ -676,6 +708,17 @@ pub fn overhang_deg(angle: f64, thread_axis: [f64; 3], print_axis: [f64; 3]) -> 
 pub trait Model {
     /// Diameter of the cylindrical face a pick names, if it can be read.
     fn face_diameter(&mut self, body: &str, index: i64, point: [f64; 3]) -> Option<f64>;
+
+    /// Resolves a face reference (`body` + face `name`, e.g. `"Shaft"` / `"F1:side"`) to
+    /// `(index, point)` using `model.faces`, so string/geometry-ref picks work without a point.
+    fn resolve_face_ref(&mut self, _body: &str, _face_name: &str) -> Option<(i64, [f64; 3])> {
+        None
+    }
+
+    /// Returns currently selected face picks (`selection.get`) for `use_selection: true`.
+    fn selected_faces(&mut self) -> Vec<Value> {
+        Vec::new()
+    }
 }
 
 /// A model that knows nothing: diameters must be given.
@@ -1202,8 +1245,131 @@ fn plan_thread_coupon(ctx: &mut Ctx, p: &Params) -> R<Value> {
     }))
 }
 
+/// Resolves a string geometry ref (`"Body/FaceName"`), `{"geometry-ref": "Body/FaceName"}`,
+/// or `{"body": "Body", "name": "FaceName"}` (without `point`) into a full pick object.
+fn expand_face_ref(field: &str, v: &Value, model: &mut dyn Model) -> R<Option<Value>> {
+    fn split_ref(s: &str) -> Option<(&str, &str)> {
+        let (b, f) = s.split_once('/')?;
+        (!b.is_empty() && !f.is_empty()).then_some((b, f))
+    }
+    let item = match v {
+        Value::Array(a) if a.len() == 1 => &a[0],
+        other => other,
+    };
+    let (body, face_name) = if let Some(s) = item.as_str() {
+        let Some(pair) = split_ref(s) else {
+            return Ok(None);
+        };
+        pair
+    } else if let Some(obj) = item.as_object() {
+        if obj.contains_key("point") || obj.contains_key("face") {
+            return Ok(None);
+        }
+        if let Some(gref) = obj.get("geometry-ref").and_then(Value::as_str) {
+            let Some(pair) = split_ref(gref) else {
+                return Err(InputError::new(
+                    field,
+                    format!("expected geometry-ref \"Body/FaceName\", got {gref:?}"),
+                ));
+            };
+            pair
+        } else if let (Some(b), Some(n)) = (
+            obj.get("body").and_then(Value::as_str),
+            obj.get("name").and_then(Value::as_str),
+        ) {
+            (b, n)
+        } else {
+            return Ok(None);
+        }
+    } else {
+        return Ok(None);
+    };
+    let (index, point) = model.resolve_face_ref(body, face_name).ok_or_else(|| {
+        InputError::new(
+            field,
+            format!("could not resolve face {face_name:?} on body {body:?}"),
+        )
+    })?;
+    Ok(Some(json!([{
+        "type": "face",
+        "body": body,
+        "index": index,
+        "point": point,
+    }])))
+}
+
+/// Fills omitted face picks from `selection.get` when `use_selection: true`, and expands any
+/// `"Body/FaceName"` or `{"geometry-ref": ...}` face references before validation.
+fn resolve_model_picks(entry: &str, params: &Value, model: &mut dyn Model) -> R<Value> {
+    let Some(obj) = params.as_object() else {
+        return Ok(params.clone());
+    };
+    let mut out = obj.clone();
+    let use_sel = out
+        .get("use_selection")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let is_empty_pick = |m: &Map<String, Value>, k: &str| match m.get(k) {
+        None | Some(Value::Null) => true,
+        Some(Value::Array(a)) if a.is_empty() => true,
+        _ => false,
+    };
+    if use_sel {
+        match entry {
+            "printed_thread" if is_empty_pick(&out, "face") => {
+                let faces = model.selected_faces();
+                let first = faces.into_iter().next().ok_or_else(|| {
+                    InputError::new(
+                        "face",
+                        "use_selection is true, but no face is currently selected",
+                    )
+                })?;
+                out.insert("face".into(), json!([first]));
+            }
+            "thread_pair" => {
+                let need_bolt = is_empty_pick(&out, "bolt_face");
+                let need_nut =
+                    is_empty_pick(&out, "nut_face") && is_empty_pick(&out, "hole_position");
+                if need_bolt || need_nut {
+                    let faces = model.selected_faces();
+                    let mut iter = faces.into_iter();
+                    if need_bolt {
+                        let first = iter.next().ok_or_else(|| {
+                            InputError::new(
+                                "bolt_face",
+                                "use_selection is true, but no face is currently selected",
+                            )
+                        })?;
+                        out.insert("bolt_face".into(), json!([first]));
+                    }
+                    if need_nut {
+                        if let Some(second) = iter.next() {
+                            out.insert("nut_face".into(), json!([second]));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let pick_fields: &[&str] = match entry {
+        "printed_thread" => &["face"],
+        "thread_pair" => &["bolt_face", "nut_face", "hole_position"],
+        _ => &[],
+    };
+    for &field in pick_fields {
+        if let Some(v) = out.get(field) {
+            if let Some(expanded) = expand_face_ref(field, v, model)? {
+                out.insert(field.into(), expanded);
+            }
+        }
+    }
+    Ok(Value::Object(out))
+}
+
 fn plan_into(ctx: &mut Ctx, entry: &str, params: &Value, model: &mut dyn Model) -> R<Value> {
-    let p = validate(entry, params)?;
+    let resolved = resolve_model_picks(entry, params, model)?;
+    let p = validate(entry, &resolved)?;
     match entry {
         "printed_thread" => plan_printed_thread(ctx, &p, model),
         "thread_pair" => plan_thread_pair(ctx, &p, model),
@@ -1444,5 +1610,112 @@ mod tests {
             "action"
         );
         assert_eq!(Settings::from_json(&s.to_json()), s);
+    }
+
+    #[test]
+    fn missing_pick_reports_received_keys_and_envelope_hint() {
+        let e = validate("printed_thread", &json!({})).err().unwrap();
+        assert_eq!(e.field, "face");
+        assert!(
+            e.reason.contains("received no keys") && e.reason.contains("\"params\""),
+            "unexpected reason: {}",
+            e.reason
+        );
+        let e = validate("thread_pair", &json!({"diameter": 16, "pitch": 3}))
+            .err()
+            .unwrap();
+        assert_eq!(e.field, "bolt_face");
+        assert_eq!(e.reason, "required (received: diameter, pitch)");
+    }
+
+    #[test]
+    fn pick_accepts_selection_get_and_alt_shapes() {
+        // selection.get item with `kind` instead of `type`
+        let p = validate("printed_thread", &json!({
+            "face": [{"kind": "face", "body": "Shaft", "index": 0, "point": [10, 0, 5]}],
+            "kind": "external",
+            "diameter": 20
+        }))
+        .unwrap();
+        assert_eq!(p.picks["face"].body.as_deref(), Some("Shaft"));
+        assert_eq!(p.picks["face"].index, Some(0));
+
+        // object without type/kind, and `face: [x, y, z]`
+        let p2 = validate("printed_thread", &json!({
+            "face": {"body": "Shaft", "face": [10, 0, 5]},
+            "kind": "external",
+            "diameter": 20
+        }))
+        .unwrap();
+        assert_eq!(p2.v["face"], json!([10.0, 0.0, 5.0]));
+        assert_eq!(p2.picks["face"].body.as_deref(), Some("Shaft"));
+    }
+
+    struct StubSelection {
+        diameter: f64,
+        selected: Vec<Value>,
+    }
+    impl Model for StubSelection {
+        fn face_diameter(&mut self, _: &str, _: i64, _: [f64; 3]) -> Option<f64> {
+            Some(self.diameter)
+        }
+        fn resolve_face_ref(&mut self, body: &str, face_name: &str) -> Option<(i64, [f64; 3])> {
+            (body == "Shaft" && face_name == "F1:side").then_some((0, [10.0, 0.0, 10.0]))
+        }
+        fn selected_faces(&mut self) -> Vec<Value> {
+            self.selected.clone()
+        }
+    }
+
+    #[test]
+    fn face_ref_and_use_selection_resolve_picks() {
+        let mut model = StubSelection {
+            diameter: 20.0,
+            selected: vec![
+                json!({"type": "face", "kind": "face", "body": "Bolt", "index": 0, "point": [10, 0, 10]}),
+                json!({"type": "face", "kind": "face", "body": "Nut", "index": 3, "point": [50, 0, 5]}),
+            ],
+        };
+        let p1 = plan(
+            "printed_thread",
+            &json!({"face": "Shaft/F1:side", "kind": "external"}),
+            &Settings::default(),
+            &mut model,
+        )
+        .unwrap();
+        assert_eq!(p1.result["major_d"], 19.8);
+
+        let p2 = plan(
+            "printed_thread",
+            &json!({"face": {"geometry-ref": "Shaft/F1:side"}, "kind": "external"}),
+            &Settings::default(),
+            &mut model,
+        )
+        .unwrap();
+        assert_eq!(p2.result["major_d"], 19.8);
+
+        let p3 = plan(
+            "thread_pair",
+            &json!({"use_selection": true}),
+            &Settings::default(),
+            &mut model,
+        )
+        .unwrap();
+        assert_eq!(p3.commands[2]["params"]["bodies"], json!(["Bolt", "Nut"]));
+
+        let mut empty = StubSelection {
+            diameter: 20.0,
+            selected: vec![],
+        };
+        let err = plan(
+            "printed_thread",
+            &json!({"use_selection": true, "kind": "external"}),
+            &Settings::default(),
+            &mut empty,
+        )
+        .err()
+        .unwrap();
+        assert_eq!(err.field, "face");
+        assert!(err.reason.contains("no face is currently selected"));
     }
 }
