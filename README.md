@@ -94,10 +94,11 @@ Python tests:
 python -m unittest discover -s tests -v
 ```
 
-The plugin needs Rust and `wasm-tools`. `plugin/crate/rust-toolchain.toml` pins the toolchain and the `wasm32-unknown-unknown` target, so rustup installs them on first build:
+The plugin needs Rust and `wasm-tools`. `plugin/crate/rust-toolchain.toml` pins the toolchain and the `wasm32-unknown-unknown` target, so rustup installs them on first build. Get `wasm-tools` with `cargo install wasm-tools --locked`, or on Windows put `wasm-tools.exe` from its [release zip](https://github.com/bytecodealliance/wasm-tools/releases/latest) in `%USERPROFILE%\.cargo\bin`. The build needs no `zip` tool or Python; it runs in Git Bash on Windows.
+
+On Windows without Visual Studio's C++ build tools, use rustup's GNU host so `stable` resolves to it: `rustup set default-host x86_64-pc-windows-gnu`.
 
 ```bash
-cargo install wasm-tools --locked
 plugin/build.sh --zip                                        # runs cargo test, builds the component and the zip
 solidcraft-cli plugin check plugin/solidcraft-fdm-threads
 solidcraft-cli plugin test plugin/solidcraft-fdm-threads --require-cases
