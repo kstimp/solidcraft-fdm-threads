@@ -12,5 +12,6 @@
   "repository": "https://github.com/kstimp/solidcraft-fdm-threads",
   "author": {
     "name": "kstimp"
-  }
+  },
+  "license": "MIT"
 }

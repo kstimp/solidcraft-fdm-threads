@@ -86,3 +86,7 @@ python -m unittest discover -s tests -v
 ## Credits
 
 The clearance-class approach follows [dans98/Fusion-360-FDM-threads](https://github.com/dans98/Fusion-360-FDM-threads) and [BalzGuenat/CustomThreads](https://github.com/BalzGuenat/CustomThreads). No code is taken from either.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
