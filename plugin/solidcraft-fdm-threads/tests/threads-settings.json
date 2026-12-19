@@ -1,0 +1,5 @@
+{
+  "entry": "threads",
+  "params": {"operation": "thread_settings", "snug": 0.18},
+  "expect": {"reply": {"result": {"clearance": {"snug": 0.18}, "updated": ["snug"]}}}
+}

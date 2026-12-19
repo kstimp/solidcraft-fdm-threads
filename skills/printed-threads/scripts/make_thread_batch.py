@@ -13,9 +13,9 @@ Usage as a library:
 
 Usage as a CLI: see `python make_thread_batch.py -h`.
 
-Everything marked VERIFY is an unconfirmed assumption about SolidCraft
-(the spec was written without access to the app). Command names live in
-COMMANDS; the designation format lives in designation().
+Command names and parameter shapes are checked against SolidCraft (see the
+README's "Checked against SolidCraft"). Command names live in COMMANDS; the
+designation format lives in designation().
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 # --------------------------------------------------------------------------
-# SolidCraft command names. VERIFY each with find_commands before first run.
+# SolidCraft command ids and the parameter shapes used here.
 # --------------------------------------------------------------------------
 COMMANDS = {
     # All verified against a live SolidCraft session (headless).
@@ -64,8 +64,8 @@ class Settings:
     nozzle: float = 0.4          # mm
     layer: float = 0.2           # mm
     # "baked": numeric diameter in the designation (safe default).
-    # "expression": designation references the document parameters (VERIFY that
-    # SolidCraft accepts expressions inside a designation string).
+    # "expression": kept only to give a clear error; SolidCraft rejects expressions
+    # inside a thread designation.
     designation_mode: str = "baked"
     emit_parameters: bool = True  # prepend parameters.add for the named params
 
@@ -300,12 +300,19 @@ def fmt(x: float) -> str:
     return "0" if s in ("-0", "") else s
 
 
+def drill_diameter(minor: float) -> float:
+    """The drill solid.hole accepts for a custom thread: the minor diameter to the nearest
+    0.001 mm (half up). SolidCraft refuses anything else: M12.05x1.75x80, minor 10.74652,
+    takes 10.747."""
+    return math.floor(minor * 1000 + 0.5) / 1000
+
+
 def profile(d: float, pitch: float, angle: float) -> dict:
     """Basic symmetric-V profile built like ISO 68-1, generalised to any angle.
 
     H = P / (2 tan(a/2)); crest flat P/8, root flat P/4 (external basic profile).
     d2 = d - 0.75 H, d1 = d - 1.25 H. For a = 60 this is ISO 68-1 exactly.
-    VERIFY against the diameters SolidCraft reports for a modeled custom thread.
+    Matches the diameters and flats SolidCraft models for a custom thread.
     """
     h = pitch / (2.0 * math.tan(math.radians(angle) / 2.0))
     return {
@@ -373,7 +380,7 @@ def designation(ctx: Ctx, d: float, c: float, sign: int, pitch: float, angle: fl
                 fit_param: str | None, pitch_param: str | None, angle_param: str | None) -> str:
     """Custom designation with clearance applied to the diameter (spec section 5).
 
-    sign = -1 external (d - c), +1 internal (d + c). VERIFY open question 1.
+    sign = -1 external (d - c), +1 internal (d + c).
     """
     if ctx.s.designation_mode == "expression" and fit_param:
         op = "-" if sign < 0 else "+"
@@ -480,7 +487,7 @@ def _printed_thread(ctx: Ctx, p: dict) -> dict:
         "hand": p.get("hand", "right"),
         "starts": p.get("starts", 1),
         "tip": p.get("tip") or ("start" if ext else "none"),
-        "name": feature,  # VERIFY: solid.thread accepts a feature name param
+        "name": feature,
     }
     for k in ("length", "chamfer_depth", "to_bottom", "ease_out", "from", "offset"):
         if p.get(k) is not None:
@@ -498,15 +505,18 @@ def _tapped_hole(ctx: Ctx, p: dict, d: float, base: str, through: bool = False) 
     des = designation(ctx, d, r["c"], +1, r["pitch"], r["angle"],
                       r["fit_param"], r["pitch_param"], r["angle_param"])
     minor = profile(d + r["c"], r["pitch"], r["angle"])["minor_d"]
-    hp: dict[str, Any] = {  # verified: diameter must equal the thread's minor diameter
+    hp: dict[str, Any] = {
         "position": p["hole_position"],
-        "diameter": math.floor(minor * 1000 + 1e-9) / 1000,  # SolidCraft accepts only the 3-decimal floor
+        "diameter": drill_diameter(minor),
         "thread": des,
         "modeled": True,
         "name": feature,
     }
-    if p.get("hand", "right") != "right" or p.get("starts", 1) != 1:
-        hp["hand"], hp["starts"] = p.get("hand", "right"), p.get("starts", 1)  # VERIFY: hole may not take these
+    # solid.hole takes `hand` but ignores `starts`, so a multi-start tapped hole is refused.
+    if p.get("starts", 1) != 1:
+        raise InputError("starts", "a tapped hole has one start; thread a nut bore (nut_face) for more")
+    if p.get("hand", "right") != "right":
+        hp["hand"] = p["hand"]
     if not through:
         hp["depth"] = p["depth"]  # omitted = through all
     ctx.cmd("hole", hp)
@@ -676,9 +686,8 @@ def _run_cli(batch_path: Path, cli: str, save: str | None) -> int:
     if not exe:
         print(f"error: '{cli}' not found on PATH", file=sys.stderr)
         return 3
-    cmd = [exe, "eval", str(batch_path)]  # VERIFY argument form of solidcraft-cli eval
-    if save:
-        cmd += ["--save", save]
+    # eval builds and measures without writing; run writes the design with --save.
+    cmd = [exe, "run", str(batch_path), "--save", save] if save else [exe, "eval", str(batch_path)]
     print("running:", " ".join(cmd), file=sys.stderr)
     return subprocess.call(cmd)
 

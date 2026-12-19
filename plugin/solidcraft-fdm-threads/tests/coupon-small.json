@@ -1,0 +1,8 @@
+{
+  "entry": "thread-coupon",
+  "params": {"clearance_start": 0.1, "clearance_step": 0.1, "count": 2},
+  "expect": {
+    "reply": {"result": {"pairs": [{"clearance_mm": 0.1, "nut": {"major_d": 12.1}}, {"clearance_mm": 0.2, "bolt": {"major_d": 11.8}}]}},
+    "model": {"body_count": 4}
+  }
+}

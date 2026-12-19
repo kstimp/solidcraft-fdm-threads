@@ -1,87 +1,110 @@
 # solidcraft-fdm-threads
 
-FDM-printable threads (bolt, nut, tapped hole) for SolidCraft, with clearance set by named fits (`press`, `snug`, `free`) instead of hand-tuned numbers. It is a Claude Code plugin: a skill that tells an agent how to add printable threads, plus a Python batch generator (`make_thread_batch.py`) that people can also run by hand. The standard library is the only dependency (Python 3.10+).
+FDM-printable threads for [SolidCraft](https://github.com/tangency-labs/solidcraft): bolts, nuts and tapped holes with clearance set by named fits (`press`, `snug`, `free`) instead of hand-tuned numbers, plus a calibration coupon to tune those fits to your printer.
 
-## Install
+It comes in two forms that share the same inputs and produce the same geometry:
 
-As a Claude Code plugin:
+- **A SolidCraft plugin.** One **FDM Threads** command on the Model ribbon, with a form, and tools for agents. Faces are picked in the viewport, and the diameter is read from the pick.
+- **A Claude Code skill with a Python generator** (`make_thread_batch.py`). It builds SolidCraft command batches for `solidcraft-cli` or an agent. The standard library is the only dependency (Python 3.10+).
+
+## Install the SolidCraft plugin
+
+In SolidCraft, open **Preferences › Plugins › Install from URL…**, enter `kstimp/solidcraft-fdm-threads`, choose **Review package**, then **Install**. The plugin asks for no folders, command groups or extra limits.
+
+Or download `solidcraft-fdm-threads-<version>.zip` from the [latest release](https://github.com/kstimp/solidcraft-fdm-threads/releases/latest) and use **Install plugin…** on the same page.
+
+The plugin adds one command, **FDM Threads**, to the Model ribbon. Its form starts with an **Operation** choice, and shows only the fields for that operation:
+
+| Operation | What it does |
+|---|---|
+| Thread a face | Threads one picked shaft or bore. |
+| Bolt and nut | Threads a matching bolt and nut (or a bolt and a new tapped hole) in one step, then runs a clearance check between them. |
+| Calibration coupon | Builds a calibration coupon: bolt and nut pairs at a range of clearances. |
+| Fit settings | Reads or changes your fit table (press, snug and free clearances, default pitch and angle). It is kept in your user settings, so it follows you between designs. |
+
+Each run is one undo step. If any step fails, the design is left unchanged.
+
+Agents get one tool per operation, so each tool's inputs are exactly that operation's: `solidcraft-fdm-threads.printed-thread`, `.thread-pair`, `.thread-coupon` and `.thread-settings`. These don't appear in the menu. A face is given as a pick, `[{"type": "face", "body": "Shaft", "index": 0, "point": [x, y, z]}]`. `body` and `index` are optional; with them, `diameter` can be left out and is read from the face.
+
+## Install the Claude Code skill
 
 ```
-/plugin install solidcraft-fdm-threads --marketplace kstimp/solidcraft-fdm-threads
+/plugin marketplace add kstimp/solidcraft-fdm-threads
+/plugin install solidcraft-fdm-threads@solidcraft-fdm-threads
 ```
 
-Or use the generator on its own:
+The skill tells an agent which entry to use and the gotchas below. It prefers the SolidCraft plugin's tools when the plugin is installed and falls back to the generator.
+
+## Use the generator
 
 ```bash
-git clone https://github.com/kstimp/solidcraft-fdm-threads
-cd solidcraft-fdm-threads/skills/printed-threads/scripts
-python make_thread_batch.py schema
-```
-
-## Layout
-
-```
-.claude-plugin/              plugin and marketplace manifests
-skills/printed-threads/      SKILL.md (agent instructions)
-  scripts/make_thread_batch.py   the generator
-tests/                       unit tests (python -m unittest discover -s tests)
-examples/coupon.json         default 7-pair calibration coupon, ready for solidcraft-cli eval
-```
-
-Verified against SolidCraft: see "Verified" below.
-
-## Use
-
-```bash
+cd skills/printed-threads/scripts
 python make_thread_batch.py thread_pair --params '{"bolt_face":[10,0,5],"nut_face":[40,0,5],"diameter":20}'
 python make_thread_batch.py printed_thread --params-file t.json -o batch.json        # result -> stdout
-python make_thread_batch.py thread_coupon -o coupon.json --run --save coupon.sc     # calls solidcraft-cli eval
+python make_thread_batch.py thread_coupon -o coupon.json --run --save coupon.sc      # solidcraft-cli run ... --save
 python make_thread_batch.py batch --params '[{"entry":"thread_pair","params":{...}}, ...]'   # one batch, one undo step
 python make_thread_batch.py thread_settings --params '{"action":"update","snug":0.18}'      # writes thread_settings.json
 python make_thread_batch.py schema                                                    # strict JSON schemas for agent tools
 ```
 
-Flags: `--mode baked|expression`, `--no-params` (skip `parameters.add` when the parameters already exist), and `--settings FILE` (default `./thread_settings.json`).
+- `--run` passes the batch to `solidcraft-cli eval`, or to `solidcraft-cli run --save FILE` with `--save`.
+- `--no-params` skips `parameters.add`. Use it after the first run in a design, because `parameters.add` fails on a parameter that already exists.
+- `--settings FILE` sets the settings file (default `./thread_settings.json`).
 
-From Python: `run_entry(entry, params, Settings(...))` returns `{"batch", "result"}`. `run_many([...])` returns a single combined batch.
+From Python, `run_entry(entry, params, Settings(...))` returns `{"batch", "result"}`, and `run_many([...])` returns one combined batch. Bad input raises `InputError` with `.field` naming the input. The CLI prints `{"error": {"field", "message"}}` and exits with code 2.
 
-Bad input raises `InputError` with `.field` set to the offending input. The CLI prints `{"error": {"field", "message"}}` and exits with code 2.
+`examples/coupon.json` is the default 7-pair coupon, ready for `solidcraft-cli run examples/coupon.json --out coupon.3mf`.
 
-## Clearance model
+## Calibrate your fits
 
-Clearance `c` is applied to the diameter inside the custom designation: a bolt gets `Custom (d-c)xPxA` and a nut gets `Custom (d+c)xPxA`. This moves the major, minor and pitch diameters together, as the Fusion repos do. A snug pair (c = 0.2) therefore has a 0.4 mm diametral gap, or 0.2 mm radial.
+1. Make the coupon: **FDM Threads › Calibration coupon**, or `examples/coupon.json`. The default has 7 pairs at clearances 0.05 to 0.35 mm, each pair labelled in its feature names.
+2. Print it, and find the tightest pair that turns by hand.
+3. Use that clearance as `snug`, one step tighter as `press`, and two steps looser as `free`, through **FDM Threads › Fit settings** (or `make_thread_batch.py thread_settings`).
 
-- `baked` (default): the designation holds numbers, and the fit name goes into the feature name.
-- `expression`: rejected by SolidCraft (see below); kept only so the error is explicit.
+## How the threads are made
 
-The diameters in `result` come from an ISO 68-1-style basic profile generalised to any angle: `H = P/(2·tan(a/2))`, `d2 = d − 0.75H`, `d1 = d − 1.25H`. Compare them with what SolidCraft reports for a modeled thread.
+- **Profile:** a custom symmetric V, 80° included angle and 3 mm pitch by default. The diameters in each result follow the ISO 68-1 basic profile generalised to any angle: `H = P/(2·tan(a/2))`, pitch diameter `d − 0.75H`, minor diameter `d − 1.25H`, crest flat P/8 and root flat P/4. SolidCraft models exactly these (measured on `Custom 19.8x3x80`: minor 17.5655 mm, crest 0.375 mm, root 0.75 mm).
+- **Clearance:** `c` is applied to each part's diameter in the thread designation: a bolt gets `Custom (d−c)xPxA` and a nut `Custom (d+c)xPxA`. This moves the major, minor and pitch diameters together. A snug pair (c = 0.2) therefore has a 0.4 mm diametral gap.
+- **Threads are always modeled** (`modeled: true`). A cosmetic thread would print as a plain cylinder.
+- **Tapped holes** are drilled at the thread's minor diameter, the only size SolidCraft accepts for a modeled tapped hole.
 
-## Verified against SolidCraft (headless session, 2026-12-19)
+## Limitations
 
-- `Custom 19.8x3x80` on a 20 mm shaft: major 19.8 mm, root radius 8.7827 mm. That gives minor 17.5655 mm, matching `d - 1.25H`. The crest flat is 0.375 mm (P/8) and the root flat 0.75 mm (P/4), so the profile model in `profile()` is exact.
-- `solid.thread` accepts `name`, `from` and `offset`. With `offset` set, `from` is also required. Joined shafts need `from` at the free end, or SolidCraft refuses (the head end is not free).
-- `solid.hole`: `position`, `diameter`, `depth` (omit for through), `thread` (designation string) and `modeled` work. `diameter` must equal the thread minor diameter, floored to 3 decimals. Without `targets`, a through-all hole also cuts other bodies in line with it.
-- `parameters.add` fails if the parameter already exists, so use `--no-params` on later runs. `parameters.change {name, expression}` replaces the guessed `parameters.set`.
-- **Expressions in a designation are rejected** (`unknown custom thread`). Only `baked` mode works, and `--mode expression` now errors. Editing `thread_clearance_*` will not rebuild threads. Change the threads with `timeline.edit` instead.
-- `solid.cylinder` takes `base`, `diameter`, `height`, `operation` and `body_name`. `solid.text` does not exist, so `labels="engrave"` is removed.
-- `inspect.clearance` takes `bodies` (body names, not feature names). Use `bolt_body` and `nut_body` on `thread_pair` to emit it.
-- **Phase matters.** A bolt (`Custom 19.8`, start z=0) in a nut (`Custom 20.2`, 8 mm tall) overlaps unless the helices are in phase. Overlap volume by nut-thread `offset`: 0 gives 134 mm3, 0.75 gives 95, 1.0 gives 68, 1.5 gives 31, 1.75 gives 41, 2.0 gives 72, 2.5 gives 123. At offset 1.25 the checker reports no overlap but aborts with "intersection loop is left open", so there is no positive confirmation yet. Before printing a seated pair, check it with a section screenshot or `measure`.
-- The coupon (bolt head, shaft, nut blank, tapped hole) builds and the threads are created. `coupon.json` is the default 7-pair coupon. Each pair is separate and freely rotating, so phase does not matter.
+- **Threads don't follow parameters.** SolidCraft rejects expressions inside a thread designation, so changing a fit later doesn't rebuild existing threads. Run the entry again, or change the thread with `timeline.edit`.
+- **A bolt modeled inside its nut can show as overlapping.** The two helices are placed independently, so `inspect.clearance` reports an overlap unless they happen to be in phase. **Bolt and nut** reports this as a warning. It doesn't affect printed parts, which you screw together. Model them apart, as the coupon does, if you want a clean check.
+- **Tapped holes have one start.** SolidCraft's `solid.hole` ignores `starts`, so a multi-start tapped hole is refused. Thread a nut bore (`nut_face`) instead.
+- **Through holes cut everything in their path.** Keep other bodies out of a through tapped hole's line.
 
-## Still to do
+## Development
 
-- Confirm a seated pair is clear (see phase note). Try a larger clearance, or check the section visually in the app.
-- Print `coupon.json`'s parts and write the clearances that work into `thread_settings`.
+```
+.claude-plugin/                  Claude Code plugin and marketplace manifests
+skills/printed-threads/          SKILL.md and scripts/make_thread_batch.py (the reference implementation)
+tests/                           Python unit tests; tests/fixtures/ holds golden generator outputs
+plugin/crate/                    the SolidCraft plugin's Rust source
+plugin/solidcraft-fdm-threads/   the plugin package: plugin.json (generated) and tests/ (SolidCraft test cases)
+plugin/test-designs/             scripts that rebuild the designs the test cases open
+plugin/build.sh                  builds the component, and the zip with --zip
+docs/                            the plugin's design notes and SolidCraft plugin API facts
+```
 
-## Not done
-
-The SolidCraft-native plugin (Phase 2: a Wasm component with a form for `plugin.edit`) is specified in [docs/phase2-spec.md](docs/phase2-spec.md); work starts with gathering facts about SolidCraft's plugin system. `tests/fixtures/` holds the golden outputs the plugin must match (regenerate with `python tests/make_fixtures.py`).
-
-## Tests
+Python tests:
 
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+The plugin needs Rust and `wasm-tools`. `plugin/crate/rust-toolchain.toml` pins the toolchain and the `wasm32-unknown-unknown` target, so rustup installs them on first build. Get `wasm-tools` with `cargo install wasm-tools --locked`, or on Windows put `wasm-tools.exe` from its [release zip](https://github.com/bytecodealliance/wasm-tools/releases/latest) in `%USERPROFILE%\.cargo\bin`. The build needs no `zip` tool or Python; it runs in Git Bash on Windows.
+
+On Windows without Visual Studio's C++ build tools, use rustup's GNU host so `stable` resolves to it: `rustup set default-host x86_64-pc-windows-gnu`.
+
+```bash
+plugin/build.sh --zip                                        # runs cargo test, builds the component and the zip
+solidcraft-cli plugin check plugin/solidcraft-fdm-threads
+solidcraft-cli plugin test plugin/solidcraft-fdm-threads --require-cases
+```
+
+`cargo test` checks the plugin's planner against the Python fixtures, so the two stay in step. Regenerate fixtures with `python tests/make_fixtures.py`, and only when the generator changes on purpose. CI runs the Python tests and builds the plugin zip on every push. Pushing a `v*` tag publishes a GitHub release with the zip, which is what SolidCraft's **Install from URL** downloads.
 
 ## Credits
 

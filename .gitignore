@@ -2,3 +2,7 @@ __pycache__/
 *.pyc
 *.sc
 thread_settings.json
+plugin/crate/target/
+plugin/solidcraft-fdm-threads/*.wasm
+plugin/*.zip
+!plugin/solidcraft-fdm-threads/tests/*.sc

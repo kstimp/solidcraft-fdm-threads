@@ -1,0 +1,1412 @@
+//! Input checking, thread geometry and command planning. No host calls happen here.
+//!
+//! Behaviour mirrors the Python reference generator; `tests/parity.rs` checks it against the
+//! golden fixtures in the repository's `tests/fixtures/`. Differences from Python, all
+//! deliberate:
+//! - Faces and points can be viewport picks (`[{"type":"face","body":..,"index":..,"point":[..]}]`)
+//!   as well as plain `[x, y, z]` points. A pick's body name fills `bolt_body` / `nut_body`.
+//! - `diameter` may be left out when the face is a pick: the host reads it from the face.
+//! - No document parameters are created (SolidCraft rejects expressions in a thread
+//!   designation, so they could never drive a thread). The fit table lives in user settings.
+//! - The coupon also takes `clearance_start`, `clearance_step` and `count`, because the
+//!   SolidCraft dialog cannot draw a plain number list.
+
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+// ---------------------------------------------------------------------------------------------
+// Errors and settings
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct InputError {
+    pub field: String,
+    pub reason: String,
+}
+
+impl InputError {
+    pub fn new(field: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self {
+            field: field.into(),
+            reason: reason.into(),
+        }
+    }
+}
+
+type R<T> = Result<T, InputError>;
+
+pub const FITS: [&str; 3] = ["press", "snug", "free"];
+
+/// The fit table and printer. Stored per user (`user-storage`), not in the design.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    pub press: f64,
+    pub snug: f64,
+    pub free: f64,
+    pub angle: f64,
+    pub pitch: f64,
+    pub nozzle: f64,
+    pub layer: f64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            press: 0.10,
+            snug: 0.20,
+            free: 0.30,
+            angle: 80.0,
+            pitch: 3.0,
+            nozzle: 0.4,
+            layer: 0.2,
+        }
+    }
+}
+
+impl Settings {
+    pub fn clearance(&self, fit: &str) -> f64 {
+        match fit {
+            "press" => self.press,
+            "free" => self.free,
+            _ => self.snug,
+        }
+    }
+
+    fn set_clearance(&mut self, fit: &str, v: f64) {
+        match fit {
+            "press" => self.press = v,
+            "free" => self.free = v,
+            _ => self.snug = v,
+        }
+    }
+
+    /// Same shape as the Python generator's `thread_settings.json`. Unknown or bad values
+    /// fall back to the defaults, so a damaged store never blocks the plugin.
+    pub fn from_json(v: &Value) -> Self {
+        let mut s = Settings::default();
+        let num = |x: &Value| x.as_f64().filter(|f| f.is_finite() && *f >= 0.0);
+        if let Some(c) = v.get("clearance") {
+            for fit in FITS {
+                if let Some(f) = c.get(fit).and_then(num) {
+                    s.set_clearance(fit, f);
+                }
+            }
+        }
+        for (k, slot) in [
+            ("angle", &mut s.angle),
+            ("pitch", &mut s.pitch),
+            ("nozzle", &mut s.nozzle),
+            ("layer", &mut s.layer),
+        ] {
+            if let Some(f) = v.get(k).and_then(num).filter(|f| *f > 0.0) {
+                *slot = f;
+            }
+        }
+        s
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "clearance": {"press": self.press, "snug": self.snug, "free": self.free},
+            "angle": self.angle, "pitch": self.pitch, "nozzle": self.nozzle, "layer": self.layer
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Input table: drives validation here and the manifest's input schemas (manifest.rs)
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kind {
+    Number,
+    Integer,
+    /// A number, or an expression string passed through to SolidCraft.
+    NumExpr,
+    Enum(&'static [&'static str]),
+    Bool,
+    Str,
+    /// A plain [x, y, z] point or a viewport pick of one of these categories.
+    Pick(&'static [&'static str]),
+    Axis,
+    NumberList,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Field {
+    pub name: &'static str,
+    pub kind: Kind,
+    pub required: bool,
+    pub default: Option<&'static str>,
+    pub gt: Option<f64>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub title: &'static str,
+    pub unit: Option<&'static str>,
+    pub desc: Option<&'static str>,
+    /// Accepted from programs but left out of the manifest (the dialog cannot draw it).
+    pub hidden: bool,
+}
+
+const fn f(name: &'static str, kind: Kind, title: &'static str) -> Field {
+    Field {
+        name,
+        kind,
+        required: false,
+        default: None,
+        gt: None,
+        min: None,
+        max: None,
+        title,
+        unit: None,
+        desc: None,
+        hidden: false,
+    }
+}
+impl Field {
+    const fn req(mut self) -> Self {
+        self.required = true;
+        self
+    }
+    const fn def(mut self, d: &'static str) -> Self {
+        self.default = Some(d);
+        self
+    }
+    const fn gt(mut self, v: f64) -> Self {
+        self.gt = Some(v);
+        self
+    }
+    const fn min(mut self, v: f64) -> Self {
+        self.min = Some(v);
+        self
+    }
+    const fn max(mut self, v: f64) -> Self {
+        self.max = Some(v);
+        self
+    }
+    const fn mm(mut self) -> Self {
+        self.unit = Some("mm");
+        self
+    }
+    const fn desc(mut self, d: &'static str) -> Self {
+        self.desc = Some(d);
+        self
+    }
+    const fn hidden(mut self) -> Self {
+        self.hidden = true;
+        self
+    }
+}
+
+const FACE: &[&str] = &["face"];
+const EDGE_FACE: &[&str] = &["edge", "face"];
+const FIT_ENUM: &[&str] = &["press", "snug", "free"];
+const HAND_ENUM: &[&str] = &["right", "left"];
+
+const DIAMETER: Field = f("diameter", Kind::Number, "Diameter")
+    .gt(0.0)
+    .mm()
+    .desc("Nominal major diameter. Leave empty to read it from the picked face.");
+const PITCH: Field = f("pitch", Kind::Number, "Pitch")
+    .gt(0.0)
+    .mm()
+    .desc("Empty: your default pitch (thread_settings).");
+const ANGLE: Field = f("angle", Kind::Number, "Thread angle (deg)")
+    .min(20.0)
+    .max(90.0)
+    .desc("Included flank angle. 60 to 90 prints well. Empty: your default angle.");
+const FIT: Field = f("fit", Kind::Enum(FIT_ENUM), "Fit").def("\"snug\"");
+const CLEARANCE: Field = f("clearance_mm", Kind::Number, "Clearance override")
+    .min(0.0)
+    .max(2.0)
+    .mm()
+    .desc("Overrides the fit. Applied to the diameter of each part.");
+const HAND: Field = f("hand", Kind::Enum(HAND_ENUM), "Hand").def("\"right\"");
+const STARTS: Field = f("starts", Kind::Integer, "Starts")
+    .min(1.0)
+    .max(8.0)
+    .def("1");
+const PRINT_AXIS: Field = f("print_axis", Kind::Axis, "Print axis")
+    .def("\"Z\"")
+    .desc("Build direction, for the overhang warning.");
+const THREAD_AXIS: Field = f("thread_axis", Kind::Axis, "Thread axis")
+    .def("\"Z\"")
+    .desc("Thread axis in the design, for the overhang warning.");
+
+pub const PRINTED_THREAD: &[Field] = &[
+    f("face", Kind::Pick(FACE), "Face").req().desc("The cylindrical face of the shaft or hole."),
+    f("kind", Kind::Enum(&["external", "internal"]), "Kind").req(),
+    f("length", Kind::NumExpr, "Length").gt(0.0).mm().desc("Empty: the whole face."),
+    DIAMETER, PITCH, ANGLE, FIT, CLEARANCE, HAND, STARTS, PRINT_AXIS, THREAD_AXIS,
+    f("tip", Kind::Enum(&["none", "start", "both"]), "Chamfered tip").desc("Empty: start for external, none for internal."),
+    f("chamfer_depth", Kind::NumExpr, "Chamfer depth").min(0.0).mm(),
+    f("to_bottom", Kind::Bool, "Run to the floor").desc("Blind hole: the thread runs to the bottom."),
+    f("ease_out", Kind::NumExpr, "Ease out").mm(),
+    f("from", Kind::Pick(EDGE_FACE), "Start from").desc("A point near the end the thread starts at. Needed with offset, or when that end is not free."),
+    f("offset", Kind::NumExpr, "Phase offset").mm().desc("Shifts the helix along the axis. Needs Start from."),
+    f("name", Kind::Str, "Feature name"),
+];
+
+pub const THREAD_PAIR: &[Field] = &[
+    f("bolt_face", Kind::Pick(FACE), "Bolt face").req(),
+    f("nut_face", Kind::Pick(FACE), "Nut bore")
+        .desc("The nut's bore. Give this or a tapped hole position."),
+    f("bolt_body", Kind::Str, "Bolt body").desc("Empty: taken from the bolt pick."),
+    f("nut_body", Kind::Str, "Nut body").desc("Empty: taken from the nut pick."),
+    f("hole_position", Kind::Pick(FACE), "Tapped hole position")
+        .desc("The hole centre on its entry face."),
+    f("depth", Kind::NumExpr, "Hole depth").gt(0.0).mm(),
+    f("length", Kind::NumExpr, "Thread length")
+        .gt(0.0)
+        .mm()
+        .desc("Empty: the whole face."),
+    DIAMETER,
+    PITCH,
+    ANGLE,
+    FIT,
+    CLEARANCE,
+    HAND,
+    STARTS,
+    PRINT_AXIS,
+    THREAD_AXIS,
+    f("name", Kind::Str, "Base name").desc("' bolt' and ' nut' are appended."),
+    f("check", Kind::Bool, "Check clearance")
+        .def("true")
+        .desc("Run inspect.clearance on the two bodies afterwards."),
+];
+
+pub const THREAD_COUPON: &[Field] = &[
+    f("diameter", Kind::Number, "Diameter")
+        .gt(0.0)
+        .mm()
+        .def("12.0"),
+    f("pitch", Kind::Number, "Pitch").gt(0.0).mm(),
+    f("angle", Kind::Number, "Thread angle (deg)")
+        .min(20.0)
+        .max(90.0),
+    f("clearances", Kind::NumberList, "Clearances").hidden(),
+    f("length", Kind::Number, "Bolt length")
+        .gt(0.0)
+        .mm()
+        .def("12.0"),
+    f("nut_height", Kind::Number, "Nut height")
+        .gt(0.0)
+        .mm()
+        .def("8.0"),
+    f("wall", Kind::Number, "Wall")
+        .gt(0.0)
+        .mm()
+        .def("4.0")
+        .desc("Nut wall and bolt head overhang."),
+    f("gap", Kind::Number, "Gap")
+        .min(0.0)
+        .mm()
+        .def("6.0")
+        .desc("Space between parts."),
+    f("origin", Kind::Pick(FACE), "Origin")
+        .def("[0.0, 0.0, 0.0]")
+        .desc("Where the first bolt goes. Empty: the origin."),
+    f("labels", Kind::Enum(&["names"]), "Labels")
+        .def("\"names\"")
+        .hidden(),
+    f("hand", Kind::Enum(HAND_ENUM), "Hand").def("\"right\""),
+    PRINT_AXIS,
+    f("clearance_start", Kind::Number, "First clearance")
+        .min(0.0)
+        .max(2.0)
+        .mm()
+        .def("0.05"),
+    f("clearance_step", Kind::Number, "Clearance step")
+        .gt(0.0)
+        .max(1.0)
+        .mm()
+        .def("0.05"),
+    f("count", Kind::Integer, "Pairs")
+        .min(1.0)
+        .max(20.0)
+        .def("7"),
+];
+
+pub const THREAD_SETTINGS: &[Field] = &[
+    f("action", Kind::Enum(&["read", "update"]), "Action").def("\"read\""),
+    f("press", Kind::Number, "Press clearance")
+        .min(0.0)
+        .max(2.0)
+        .mm(),
+    f("snug", Kind::Number, "Snug clearance")
+        .min(0.0)
+        .max(2.0)
+        .mm(),
+    f("free", Kind::Number, "Free clearance")
+        .min(0.0)
+        .max(2.0)
+        .mm(),
+    f("angle", Kind::Number, "Default angle (deg)")
+        .min(20.0)
+        .max(90.0),
+    f("pitch", Kind::Number, "Default pitch").gt(0.0).mm(),
+    f("nozzle", Kind::Number, "Nozzle").gt(0.0).mm(),
+    f("layer", Kind::Number, "Layer height").gt(0.0).mm(),
+];
+
+pub const ENTRIES: &[(&str, &[Field])] = &[
+    ("printed_thread", PRINTED_THREAD),
+    ("thread_pair", THREAD_PAIR),
+    ("thread_coupon", THREAD_COUPON),
+    ("thread_settings", THREAD_SETTINGS),
+];
+
+pub fn fields(entry: &str) -> R<&'static [Field]> {
+    ENTRIES
+        .iter()
+        .find(|(n, _)| *n == entry)
+        .map(|(_, f)| *f)
+        .ok_or_else(|| {
+            let names: Vec<&str> = ENTRIES.iter().map(|(n, _)| *n).collect();
+            InputError::new(
+                "entry",
+                format!("unknown entry '{entry}', expected one of {names:?}"),
+            )
+        })
+}
+
+/// A pick's extra information, beside its point.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PickRef {
+    pub body: Option<String>,
+    pub index: Option<i64>,
+}
+
+pub struct Params {
+    pub v: Map<String, Value>,
+    pub picks: HashMap<String, PickRef>,
+}
+
+impl Params {
+    fn get(&self, k: &str) -> Option<&Value> {
+        self.v.get(k).filter(|v| !v.is_null())
+    }
+    fn f64(&self, k: &str) -> Option<f64> {
+        self.get(k).and_then(Value::as_f64)
+    }
+    fn str_or<'a>(&'a self, k: &str, d: &'a str) -> &'a str {
+        self.get(k).and_then(Value::as_str).unwrap_or(d)
+    }
+}
+
+fn check_range(name: &str, v: f64, fs: &Field) -> R<()> {
+    if let Some(g) = fs.gt {
+        if !(v > g) {
+            return Err(InputError::new(
+                name,
+                format!("must be > {}, got {}", num_txt(g), num_txt(v)),
+            ));
+        }
+    }
+    if let Some(m) = fs.min {
+        if v < m {
+            return Err(InputError::new(
+                name,
+                format!("must be >= {}, got {}", num_txt(m), num_txt(v)),
+            ));
+        }
+    }
+    if let Some(m) = fs.max {
+        if v > m {
+            return Err(InputError::new(
+                name,
+                format!("must be <= {}, got {}", num_txt(m), num_txt(v)),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn num_txt(v: f64) -> String {
+    if v.fract() == 0.0 && v.abs() < 1e15 {
+        format!("{v:.1}")
+    } else {
+        format!("{v}")
+    }
+}
+
+fn finite_num(v: &Value) -> Option<f64> {
+    v.as_f64().filter(|f| f.is_finite())
+}
+
+fn as_point(v: &Value) -> Option<[f64; 3]> {
+    let a = v.as_array()?;
+    if a.len() != 3 {
+        return None;
+    }
+    Some([finite_num(&a[0])?, finite_num(&a[1])?, finite_num(&a[2])?])
+}
+
+/// `[x,y,z]`, a pick object, or a one-item list of picks -> (point, pick info).
+fn parse_pick(name: &str, v: &Value, accept: &[&str]) -> R<([f64; 3], PickRef)> {
+    if let Some(p) = as_point(v) {
+        return Ok((p, PickRef::default()));
+    }
+    let item = match v {
+        Value::Array(a) if a.len() == 1 => &a[0],
+        Value::Object(_) => v,
+        _ => {
+            return Err(InputError::new(
+                name,
+                format!(
+                    "expected [x, y, z] in mm or one picked {}, got {v}",
+                    accept.join("/")
+                ),
+            ))
+        }
+    };
+    let t = item.get("type").and_then(Value::as_str).unwrap_or("");
+    if !accept.contains(&t) {
+        return Err(InputError::new(
+            name,
+            format!("expected a picked {}, got {t:?}", accept.join(" or ")),
+        ));
+    }
+    let point = item
+        .get("point")
+        .and_then(as_point)
+        .ok_or_else(|| InputError::new(name, "the pick has no point [x, y, z]"))?;
+    let body = item.get("body").and_then(Value::as_str).map(String::from);
+    let index = item.get("index").and_then(Value::as_i64);
+    Ok((point, PickRef { body, index }))
+}
+
+pub fn axis(name: &str, v: &Value) -> R<[f64; 3]> {
+    if let Some(s) = v.as_str() {
+        let key = s.trim().to_uppercase();
+        let key = key.trim_start_matches('+');
+        return match key {
+            "X" => Ok([1.0, 0.0, 0.0]),
+            "Y" => Ok([0.0, 1.0, 0.0]),
+            "Z" => Ok([0.0, 0.0, 1.0]),
+            _ => Err(InputError::new(
+                name,
+                format!("expected X, Y, Z or [x,y,z], got '{s}'"),
+            )),
+        };
+    }
+    if let Some(p) = as_point(v) {
+        let n = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+        if n == 0.0 {
+            return Err(InputError::new(name, "vector must be non-zero"));
+        }
+        return Ok([p[0] / n, p[1] / n, p[2] / n]);
+    }
+    Err(InputError::new(
+        name,
+        format!("expected X, Y, Z or [x,y,z], got {v}"),
+    ))
+}
+
+/// Check params against an entry's table and fill defaults. Errors name the bad input.
+pub fn validate(entry: &str, params: &Value) -> R<Params> {
+    let spec = fields(entry)?;
+    let obj = params
+        .as_object()
+        .ok_or_else(|| InputError::new("params", "must be a JSON object"))?;
+    let known: HashSet<&str> = spec.iter().map(|f| f.name).collect();
+    let unknown: BTreeSet<&str> = obj
+        .keys()
+        .map(String::as_str)
+        .filter(|k| !known.contains(k))
+        .collect();
+    if let Some(k) = unknown.iter().next() {
+        let mut allowed: Vec<&str> = known.into_iter().collect();
+        allowed.sort();
+        return Err(InputError::new(
+            *k,
+            format!("unknown input for {entry}; allowed: {allowed:?}"),
+        ));
+    }
+    let mut out = Params {
+        v: Map::new(),
+        picks: HashMap::new(),
+    };
+    for fs in spec {
+        let name = fs.name;
+        let raw = obj.get(name).filter(|v| !v.is_null());
+        let Some(v) = raw else {
+            if fs.required {
+                return Err(InputError::new(name, "required"));
+            }
+            if let Some(d) = fs.default {
+                out.v
+                    .insert(name.into(), serde_json::from_str(d).expect("valid default"));
+            }
+            continue;
+        };
+        let v = match fs.kind {
+            Kind::Number => {
+                let n = finite_num(v)
+                    .ok_or_else(|| InputError::new(name, format!("expected a number, got {v}")))?;
+                check_range(name, n, fs)?;
+                json!(n)
+            }
+            Kind::Integer => {
+                let n = v.as_i64().ok_or_else(|| {
+                    InputError::new(name, format!("expected an integer, got {v}"))
+                })?;
+                check_range(name, n as f64, fs)?;
+                json!(n)
+            }
+            Kind::NumExpr => {
+                if let Some(n) = finite_num(v) {
+                    check_range(name, n, fs)?;
+                    json!(n)
+                } else if v.as_str().is_some_and(|s| !s.trim().is_empty()) {
+                    v.clone()
+                } else {
+                    return Err(InputError::new(
+                        name,
+                        format!("expected a number or expression string, got {v}"),
+                    ));
+                }
+            }
+            Kind::Enum(opts) => {
+                if !v.as_str().is_some_and(|s| opts.contains(&s)) {
+                    return Err(InputError::new(
+                        name,
+                        format!("expected one of {opts:?}, got {v}"),
+                    ));
+                }
+                v.clone()
+            }
+            Kind::Bool => {
+                if !v.is_boolean() {
+                    return Err(InputError::new(
+                        name,
+                        format!("expected true/false, got {v}"),
+                    ));
+                }
+                v.clone()
+            }
+            Kind::Str => {
+                if !v.as_str().is_some_and(|s| !s.trim().is_empty()) {
+                    return Err(InputError::new(name, "expected a non-empty string"));
+                }
+                v.clone()
+            }
+            Kind::Pick(accept) => {
+                let (p, pick) = parse_pick(name, v, accept)?;
+                out.picks.insert(name.into(), pick);
+                json!(p)
+            }
+            Kind::Axis => {
+                axis(name, v)?;
+                v.clone()
+            }
+            Kind::NumberList => {
+                let ok = v.as_array().filter(|a| !a.is_empty()).and_then(|a| {
+                    a.iter()
+                        .map(|x| finite_num(x).filter(|n| (0.0..=2.0).contains(n)))
+                        .collect::<Option<Vec<f64>>>()
+                });
+                json!(ok.ok_or_else(|| InputError::new(
+                    name,
+                    "expected a non-empty list of numbers in 0..2 mm"
+                ))?)
+            }
+        };
+        out.v.insert(name.into(), v);
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Geometry
+// ---------------------------------------------------------------------------------------------
+
+/// 19.8 -> "19.8", 20.0 -> "20", 0.05 -> "0.05" (4 decimals at most).
+pub fn fmt(x: f64) -> String {
+    let r = (x * 10000.0).round() / 10000.0;
+    let s = format!("{r:.4}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" || s.is_empty() {
+        "0".into()
+    } else {
+        s.into()
+    }
+}
+
+fn round(x: f64, places: i32) -> f64 {
+    let m = 10f64.powi(places);
+    (x * m).round() / m
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Profile {
+    pub major_d: f64,
+    pub pitch_d: f64,
+    pub minor_d: f64,
+    pub depth: f64,
+}
+
+/// ISO 68-1 basic profile generalised to any angle. Verified against SolidCraft's
+/// `Custom <d>x<P>x<angle>` threads: crest flat P/8, root flat P/4.
+pub fn profile(d: f64, pitch: f64, angle: f64) -> Profile {
+    let h = pitch / (2.0 * (angle.to_radians() / 2.0).tan());
+    Profile {
+        major_d: d,
+        pitch_d: d - 0.75 * h,
+        minor_d: d - 1.25 * h,
+        depth: 0.625 * h,
+    }
+}
+
+/// Worst flank overhang from vertical: 90 - |a/2 - phi|, phi = angle between the axes.
+pub fn overhang_deg(angle: f64, thread_axis: [f64; 3], print_axis: [f64; 3]) -> f64 {
+    let dot = (thread_axis[0] * print_axis[0]
+        + thread_axis[1] * print_axis[1]
+        + thread_axis[2] * print_axis[2])
+        .abs();
+    let phi = dot.min(1.0).acos().to_degrees();
+    90.0 - (angle / 2.0 - phi).abs()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Planning
+// ---------------------------------------------------------------------------------------------
+
+/// What planning needs from SolidCraft. The guest reads the model; tests stub it.
+pub trait Model {
+    /// Diameter of the cylindrical face a pick names, if it can be read.
+    fn face_diameter(&mut self, body: &str, index: i64, point: [f64; 3]) -> Option<f64>;
+}
+
+/// A model that knows nothing: diameters must be given.
+pub struct NoModel;
+impl Model for NoModel {
+    fn face_diameter(&mut self, _: &str, _: i64, _: [f64; 3]) -> Option<f64> {
+        None
+    }
+}
+
+pub struct Plan {
+    /// `{"command": id, "params": {...}}`, run in order as one undo step.
+    pub commands: Vec<Value>,
+    pub result: Value,
+}
+
+struct Ctx<'a> {
+    s: &'a Settings,
+    commands: Vec<Value>,
+    names: HashSet<String>,
+}
+
+impl Ctx<'_> {
+    fn name(&mut self, base: &str) -> String {
+        let mut n = base.to_string();
+        let mut i = 2;
+        while self.names.contains(&n) {
+            n = format!("{base} #{i}");
+            i += 1;
+        }
+        self.names.insert(n.clone());
+        n
+    }
+    fn cmd(&mut self, id: &str, params: Value) {
+        self.commands.push(json!({"command": id, "params": params}));
+    }
+}
+
+/// Inputs shared by the thread builders, after defaults.
+#[derive(Clone)]
+struct ThreadIn {
+    d: f64,
+    pitch: Option<f64>,
+    angle: Option<f64>,
+    fit: String,
+    clearance_mm: Option<f64>,
+    hand: String,
+    starts: i64,
+    print_axis: Value,
+    thread_axis: Value,
+}
+
+impl ThreadIn {
+    fn from(p: &Params, d: f64) -> Self {
+        ThreadIn {
+            d,
+            pitch: p.f64("pitch"),
+            angle: p.f64("angle"),
+            fit: p.str_or("fit", "snug").into(),
+            clearance_mm: p.f64("clearance_mm"),
+            hand: p.str_or("hand", "right").into(),
+            starts: p.get("starts").and_then(Value::as_i64).unwrap_or(1),
+            print_axis: p.get("print_axis").cloned().unwrap_or(json!("Z")),
+            thread_axis: p.get("thread_axis").cloned().unwrap_or(json!("Z")),
+        }
+    }
+}
+
+struct Resolved {
+    pitch: f64,
+    angle: f64,
+    c: f64,
+    fit_label: String,
+    warnings: Vec<String>,
+}
+
+fn resolve(s: &Settings, t: &ThreadIn) -> Resolved {
+    let pitch = t.pitch.unwrap_or(s.pitch);
+    let angle = t.angle.unwrap_or(s.angle);
+    let (c, fit_label) = match t.clearance_mm {
+        Some(c) => (c, format!("c{}", fmt(c))),
+        None => (s.clearance(&t.fit), t.fit.clone()),
+    };
+    let mut w = Vec::new();
+    let min_pitch = 5.0 * s.nozzle;
+    if pitch < min_pitch {
+        w.push(format!(
+            "pitch {} mm is below {} mm (5x the {} mm nozzle): flanks will not resolve cleanly; use >= {} mm",
+            fmt(pitch), fmt(min_pitch), fmt(s.nozzle), fmt(min_pitch)
+        ));
+    }
+    if !(60.0..=90.0).contains(&angle) {
+        w.push(format!(
+            "angle {} deg is outside the recommended 60..90 deg",
+            fmt(angle)
+        ));
+    }
+    if t.starts > 1 {
+        w.push(format!(
+            "{} starts: lead = {} mm per turn",
+            t.starts,
+            fmt(t.starts as f64 * pitch)
+        ));
+    }
+    if t.starts > 4 {
+        w.push("more than 4 starts: shallow helix angle limits holding strength".into());
+    }
+    if c == 0.0 {
+        w.push("clearance is 0: printed parts will likely fuse or bind".into());
+    }
+    Resolved {
+        pitch,
+        angle,
+        c,
+        fit_label,
+        warnings: w,
+    }
+}
+
+fn designation(d: f64, c: f64, sign: f64, pitch: f64, angle: f64) -> String {
+    format!("Custom {}x{}x{}", fmt(d + sign * c), fmt(pitch), fmt(angle))
+}
+
+fn thread_result(
+    s: &Settings,
+    feature: &str,
+    kind: &str,
+    t: &ThreadIn,
+    r: &Resolved,
+    sign: f64,
+    extra: Vec<String>,
+) -> R<Value> {
+    let prof = profile(t.d + sign * r.c, r.pitch, r.angle);
+    let mut w = r.warnings.clone();
+    w.extend(extra);
+    if prof.minor_d <= 0.0 {
+        return Err(InputError::new(
+            "diameter",
+            format!(
+                "{} mm is too small for pitch {} mm at {} deg (minor diameter <= 0)",
+                fmt(t.d),
+                fmt(r.pitch),
+                fmt(r.angle)
+            ),
+        ));
+    }
+    if prof.depth < 2.0 * s.nozzle {
+        w.push(format!(
+            "thread depth {} mm is under 2 nozzle widths; increase pitch or reduce angle",
+            fmt(prof.depth)
+        ));
+    }
+    let oh = overhang_deg(
+        r.angle,
+        axis("thread_axis", &t.thread_axis)?,
+        axis("print_axis", &t.print_axis)?,
+    );
+    if oh > 60.0 {
+        w.push(format!("flank overhang {} deg from vertical: poor; increase angle or print with the thread axis horizontal", fmt(oh)));
+    } else if oh > 50.0 {
+        w.push(format!(
+            "flank overhang {} deg from vertical: marginal",
+            fmt(oh)
+        ));
+    }
+    Ok(json!({
+        "feature": feature,
+        "kind": kind,
+        "major_d": round(prof.major_d, 4),
+        "minor_d": round(prof.minor_d, 4),
+        "pitch_d": round(prof.pitch_d, 4),
+        "thread_depth": round(prof.depth, 4),
+        "pitch": r.pitch,
+        "angle": r.angle,
+        "clearance_mm": r.c,
+        "clearance_source": "baked",
+        "overhang_deg": round(oh, 2),
+        "warnings": w,
+    }))
+}
+
+/// One `solid.thread`. `opt` holds the pass-through keys (length, tip, from, offset, ...).
+fn printed_thread(
+    ctx: &mut Ctx,
+    face: Value,
+    external: bool,
+    t: &ThreadIn,
+    name: Option<String>,
+    opt: &Map<String, Value>,
+) -> R<Value> {
+    let sign = if external { -1.0 } else { 1.0 };
+    let r = resolve(ctx.s, t);
+    let base = name.unwrap_or_else(|| {
+        format!(
+            "M{}x{} {} thread ({})",
+            fmt(t.d),
+            fmt(r.pitch),
+            r.fit_label,
+            if external { "ext" } else { "int" }
+        )
+    });
+    let feature = ctx.name(&base);
+    let tip = opt
+        .get("tip")
+        .and_then(Value::as_str)
+        .unwrap_or(if external { "start" } else { "none" });
+    let mut tp = Map::new();
+    tp.insert("face".into(), face);
+    tp.insert("series".into(), json!("custom"));
+    tp.insert(
+        "designation".into(),
+        json!(designation(t.d, r.c, sign, r.pitch, r.angle)),
+    );
+    tp.insert("modeled".into(), json!(true));
+    tp.insert("hand".into(), json!(t.hand));
+    tp.insert("starts".into(), json!(t.starts));
+    tp.insert("tip".into(), json!(tip));
+    tp.insert("name".into(), json!(feature));
+    for k in [
+        "length",
+        "chamfer_depth",
+        "to_bottom",
+        "ease_out",
+        "from",
+        "offset",
+    ] {
+        if let Some(v) = opt.get(k).filter(|v| !v.is_null()) {
+            tp.insert(k.into(), v.clone());
+        }
+    }
+    ctx.cmd("solid.thread", Value::Object(tp));
+    let mut extra = Vec::new();
+    if !external && opt.get("to_bottom").map_or(true, Value::is_null) {
+        extra.push("internal thread: set to_bottom=true if this is a blind hole".into());
+    }
+    thread_result(
+        ctx.s,
+        &feature,
+        if external { "external" } else { "internal" },
+        t,
+        &r,
+        sign,
+        extra,
+    )
+}
+
+/// The drill `solid.hole` accepts for a custom thread: the minor diameter rounded to the nearest
+/// 0.001 mm. SolidCraft refuses anything else (M12.05x1.75x80, minor 10.74652, takes 10.747).
+pub fn drill_diameter(minor: f64) -> f64 {
+    (minor * 1000.0).round() / 1000.0
+}
+
+/// A modeled tapped hole (`solid.hole`), drilled at the thread's minor diameter.
+fn tapped_hole(
+    ctx: &mut Ctx,
+    position: Value,
+    depth: Option<Value>,
+    t: &ThreadIn,
+    base: &str,
+) -> R<Value> {
+    let r = resolve(ctx.s, t);
+    let feature = ctx.name(base);
+    let minor = profile(t.d + r.c, r.pitch, r.angle).minor_d;
+    let mut hp = Map::new();
+    hp.insert("position".into(), position);
+    hp.insert("diameter".into(), json!(drill_diameter(minor)));
+    hp.insert(
+        "thread".into(),
+        json!(designation(t.d, r.c, 1.0, r.pitch, r.angle)),
+    );
+    hp.insert("modeled".into(), json!(true));
+    hp.insert("name".into(), json!(feature));
+    // solid.hole takes `hand` but ignores `starts`, so a multi-start tapped hole is refused.
+    if t.starts != 1 {
+        return Err(InputError::new(
+            "starts",
+            "a tapped hole has one start; thread a nut bore (nut_face) for more",
+        ));
+    }
+    if t.hand != "right" {
+        hp.insert("hand".into(), json!(t.hand));
+    }
+    if let Some(d) = depth {
+        hp.insert("depth".into(), d);
+    }
+    ctx.cmd("solid.hole", Value::Object(hp));
+    thread_result(ctx.s, &feature, "internal", t, &r, 1.0, Vec::new())
+}
+
+/// The diameter: given, or read from the picked face.
+fn diameter(p: &Params, model: &mut dyn Model, face_key: &str) -> R<f64> {
+    if let Some(d) = p.f64("diameter") {
+        return Ok(d);
+    }
+    let pick = p.picks.get(face_key).cloned().unwrap_or_default();
+    let point = p.get(face_key).and_then(as_point).unwrap_or([0.0; 3]);
+    match (pick.body, pick.index) {
+        (Some(body), Some(index)) => model.face_diameter(&body, index, point).ok_or_else(|| {
+            InputError::new(
+                "diameter",
+                format!("could not read the diameter of face {index} of {body}; give diameter"),
+            )
+        }),
+        _ => Err(InputError::new(
+            "diameter",
+            "required when the face is a point rather than a pick",
+        )),
+    }
+}
+
+fn plan_printed_thread(ctx: &mut Ctx, p: &Params, model: &mut dyn Model) -> R<Value> {
+    let d = diameter(p, model, "face")?;
+    let t = ThreadIn::from(p, d);
+    let external = p.str_or("kind", "external") == "external";
+    let name = p.get("name").and_then(Value::as_str).map(String::from);
+    printed_thread(ctx, p.v["face"].clone(), external, &t, name, &p.v)
+}
+
+fn plan_thread_pair(ctx: &mut Ctx, p: &Params, model: &mut dyn Model) -> R<Value> {
+    let has_nut = p.get("nut_face").is_some();
+    let has_hole = p.get("hole_position").is_some();
+    if has_nut == has_hole {
+        return Err(InputError::new(
+            "nut_face",
+            "give exactly one of nut_face or hole_position (+ depth)",
+        ));
+    }
+    if has_hole && p.get("depth").is_none() {
+        return Err(InputError::new("depth", "required with hole_position"));
+    }
+    let d = diameter(p, model, "bolt_face")?;
+    let t = ThreadIn::from(p, d);
+    let pitch = t.pitch.unwrap_or(ctx.s.pitch);
+    let fit_label = match t.clearance_mm {
+        Some(c) => format!("c{}", fmt(c)),
+        None => t.fit.clone(),
+    };
+    let base = p
+        .get("name")
+        .and_then(Value::as_str)
+        .map(String::from)
+        .unwrap_or_else(|| format!("M{}x{} {}", fmt(d), fmt(pitch), fit_label));
+    let mut opt = Map::new();
+    if let Some(l) = p.get("length") {
+        opt.insert("length".into(), l.clone());
+    }
+    let bolt = printed_thread(
+        ctx,
+        p.v["bolt_face"].clone(),
+        true,
+        &t,
+        Some(format!("{base} bolt")),
+        &opt,
+    )?;
+    let nut = if has_nut {
+        let mut nut = printed_thread(
+            ctx,
+            p.v["nut_face"].clone(),
+            false,
+            &t,
+            Some(format!("{base} nut")),
+            &opt,
+        )?;
+        if let Some(Value::Array(w)) = nut.get_mut("warnings") {
+            w.retain(|x| {
+                !x.as_str()
+                    .unwrap_or("")
+                    .starts_with("internal thread: set to_bottom")
+            });
+        }
+        nut
+    } else {
+        tapped_hole(
+            ctx,
+            p.v["hole_position"].clone(),
+            p.get("depth").cloned(),
+            &t,
+            &format!("{base} tapped hole"),
+        )?
+    };
+    let check = ctx.name(&format!("{base} clearance check"));
+    let body = |key: &str, pick: &str| -> Option<String> {
+        p.get(key)
+            .and_then(Value::as_str)
+            .map(String::from)
+            .or_else(|| p.picks.get(pick).and_then(|r| r.body.clone()))
+    };
+    let nut_pick = if has_nut { "nut_face" } else { "hole_position" };
+    let mut warnings = Vec::new();
+    let check_on = p.get("check").and_then(Value::as_bool).unwrap_or(true);
+    match (body("bolt_body", "bolt_face"), body("nut_body", nut_pick)) {
+        _ if !check_on => {}
+        (Some(b), Some(n)) if b != n => ctx.cmd("inspect.clearance", json!({"bodies": [b, n]})),
+        (Some(_), Some(_)) => {
+            warnings.push("bolt and nut are the same body: no clearance check emitted".to_string())
+        }
+        _ => warnings.push(
+            "no clearance check emitted: give bolt_body and nut_body (body names)".to_string(),
+        ),
+    }
+    let gap = round(
+        nut["pitch_d"].as_f64().unwrap_or(0.0) - bolt["pitch_d"].as_f64().unwrap_or(0.0),
+        4,
+    );
+    warnings.push("the two helices must be in phase (seat the nut with solid.thread from+offset); inspect.clearance \
+                   reports overlap otherwise, and may abort ('intersection loop is left open') when they are in phase".into());
+    if gap <= 0.0 {
+        warnings.push("no diametral gap between bolt and nut: they will interfere".into());
+    }
+    Ok(json!({
+        "bolt": bolt, "nut": nut, "diametral_gap_mm": gap, "radial_gap_mm": round(gap / 2.0, 4),
+        "clearance_check": check, "expect": "inspect.clearance reports no overlap", "warnings": warnings,
+    }))
+}
+
+fn plan_thread_coupon(ctx: &mut Ctx, p: &Params) -> R<Value> {
+    let d = p.f64("diameter").unwrap_or(12.0);
+    let len = p.f64("length").unwrap_or(12.0);
+    let nh = p.f64("nut_height").unwrap_or(8.0);
+    let wall = p.f64("wall").unwrap_or(4.0);
+    let gap = p.f64("gap").unwrap_or(6.0);
+    let cl: Vec<f64> = match p.get("clearances").and_then(Value::as_array) {
+        Some(a) => a.iter().filter_map(Value::as_f64).collect(),
+        None => {
+            let start = p.f64("clearance_start").unwrap_or(0.05);
+            let step = p.f64("clearance_step").unwrap_or(0.05);
+            let n = p.get("count").and_then(Value::as_i64).unwrap_or(7);
+            (0..n).map(|i| round(start + step * i as f64, 4)).collect()
+        }
+    };
+    if cl.iter().any(|c| *c > 2.0) {
+        return Err(InputError::new(
+            "count",
+            "the last clearance would be over 2 mm; use fewer pairs or a smaller step",
+        ));
+    }
+    let o = p.get("origin").and_then(as_point).unwrap_or([0.0; 3]);
+    let (ox, oy, oz) = (o[0], o[1], o[2]);
+    let outer_r = d / 2.0 + wall;
+    let head_h = 4.0;
+    let step = 2.0 * outer_r + gap;
+    let row = 2.0 * outer_r + gap;
+    let hand = p.str_or("hand", "right").to_string();
+    let print_axis = p.get("print_axis").cloned().unwrap_or(json!("Z"));
+    let mut pairs = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    for (i, &c) in cl.iter().enumerate() {
+        let x = ox + i as f64 * step;
+        let tag = format!("coupon c{}", fmt(c));
+        let body = ctx.name(&format!("{tag} bolt"));
+        let head = ctx.name(&format!("{tag} bolt head"));
+        ctx.cmd(
+            "solid.cylinder",
+            json!({"base": [x, oy, oz], "axis": "Z", "diameter": 2.0 * outer_r,
+            "height": head_h, "operation": "new", "body_name": body, "name": head}),
+        );
+        let shaft = ctx.name(&format!("{tag} bolt shaft"));
+        ctx.cmd(
+            "solid.cylinder",
+            json!({"base": [x, oy, oz + head_h], "axis": "Z", "diameter": d,
+            "height": len, "operation": "join", "name": shaft}),
+        );
+        let t = ThreadIn {
+            d,
+            pitch: Some(p.f64("pitch").unwrap_or(ctx.s.pitch)),
+            angle: Some(p.f64("angle").unwrap_or(ctx.s.angle)),
+            fit: "snug".into(),
+            clearance_mm: Some(c),
+            hand: hand.clone(),
+            starts: 1,
+            print_axis: print_axis.clone(),
+            thread_axis: json!("Z"),
+        };
+        let mut opt = Map::new();
+        opt.insert("from".into(), json!([x, oy, oz + head_h + len])); // the free end; the head end is not free
+        let mut bolt = printed_thread(
+            ctx,
+            json!([x + d / 2.0, oy, oz + head_h + len / 2.0]),
+            true,
+            &t,
+            Some(format!("{tag} bolt thread")),
+            &opt,
+        )?;
+        let ny = oy + row;
+        let nut_body = ctx.name(&format!("{tag} nut"));
+        let blank = ctx.name(&format!("{tag} nut blank"));
+        ctx.cmd(
+            "solid.cylinder",
+            json!({"base": [x, ny, oz], "axis": "Z", "diameter": 2.0 * outer_r,
+            "height": nh, "operation": "new", "body_name": nut_body, "name": blank}),
+        );
+        let mut nut = tapped_hole(
+            ctx,
+            json!([x, ny, oz + nh]),
+            None,
+            &t,
+            &format!("{tag} nut thread"),
+        )?;
+        for r in [&mut bolt, &mut nut] {
+            if let Some(Value::Array(ws)) = r.as_object_mut().and_then(|m| m.remove("warnings")) {
+                for w in ws.into_iter().filter_map(|w| w.as_str().map(String::from)) {
+                    if !warnings.contains(&w) {
+                        warnings.push(w);
+                    }
+                }
+            }
+        }
+        pairs.push(json!({"clearance_mm": c, "bolt": bolt, "nut": nut}));
+    }
+    let w = (cl.len() as f64 - 1.0) * step + 2.0 * outer_r;
+    let h = row + 2.0 * outer_r;
+    if w.max(h) > 220.0 {
+        warnings.push(format!(
+            "footprint {} x {} mm may not fit the bed; use fewer clearances",
+            fmt(w),
+            fmt(h)
+        ));
+    }
+    Ok(json!({
+        "pairs": pairs, "footprint_mm": [round(w, 2), round(h, 2)],
+        "how_to_use": "Print, then find the tightest pair that turns by hand. Use its clearance for 'snug', \
+                       one step tighter for 'press', two steps looser for 'free'.",
+        "warnings": warnings,
+    }))
+}
+
+/// Plan an edit entry: validate, read the model where needed, list the commands.
+pub fn plan(entry: &str, params: &Value, s: &Settings, model: &mut dyn Model) -> R<Plan> {
+    let p = validate(entry, params)?;
+    let mut ctx = Ctx {
+        s,
+        commands: Vec::new(),
+        names: HashSet::new(),
+    };
+    let result = match entry {
+        "printed_thread" => plan_printed_thread(&mut ctx, &p, model)?,
+        "thread_pair" => plan_thread_pair(&mut ctx, &p, model)?,
+        "thread_coupon" => plan_thread_coupon(&mut ctx, &p)?,
+        _ => {
+            return Err(InputError::new(
+                "entry",
+                format!("'{entry}' is not a modelling entry"),
+            ))
+        }
+    };
+    Ok(Plan {
+        commands: ctx.commands,
+        result,
+    })
+}
+
+/// `thread_settings`: read or update the fit table. Returns the reply and whether to save.
+pub fn settings_entry(params: &Value, s: &mut Settings) -> R<(Value, bool)> {
+    let p = validate("thread_settings", params)?;
+    let mut updated: Vec<&str> = Vec::new();
+    if p.str_or("action", "read") == "update" {
+        for fit in FITS {
+            if let Some(v) = p.f64(fit) {
+                s.set_clearance(fit, v);
+                updated.push(fit);
+            }
+        }
+        for (k, slot) in [
+            ("angle", &mut s.angle),
+            ("pitch", &mut s.pitch),
+            ("nozzle", &mut s.nozzle),
+            ("layer", &mut s.layer),
+        ] {
+            if let Some(v) = p.f64(k) {
+                *slot = v;
+                updated.push(k);
+            }
+        }
+        if updated.is_empty() {
+            return Err(InputError::new(
+                "action",
+                "update needs at least one value to change",
+            ));
+        }
+    } else if THREAD_SETTINGS
+        .iter()
+        .any(|f| f.name != "action" && p.get(f.name).is_some())
+    {
+        return Err(InputError::new(
+            "action",
+            "values given but action is 'read'; use action='update'",
+        ));
+    }
+    let mut reply = s.to_json();
+    reply["updated"] = json!(updated);
+    reply["stored"] = json!("user settings (follow you between designs)");
+    reply["warnings"] = json!([]);
+    Ok((reply, !updated.is_empty()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fmt_matches_python() {
+        assert_eq!(fmt(19.8), "19.8");
+        assert_eq!(fmt(20.0), "20");
+        assert_eq!(fmt(0.05), "0.05");
+        assert_eq!(fmt(-0.00001), "0");
+        assert_eq!(fmt(100.0), "100");
+    }
+
+    #[test]
+    fn drill_rounds_to_the_nearest_thousandth() {
+        // Both checked against SolidCraft: the first rounds up, the second down.
+        assert_eq!(drill_diameter(profile(12.05, 1.75, 80.0).minor_d), 10.747);
+        assert_eq!(drill_diameter(profile(12.05, 3.0, 80.0).minor_d), 9.815);
+    }
+
+    #[test]
+    fn tapped_hole_refuses_several_starts() {
+        let base = json!({"bolt_face": [0, 0, 0], "hole_position": [30, 0, 10], "depth": 15, "diameter": 20});
+        let mut two = base.clone();
+        two["starts"] = json!(2);
+        let e = plan("thread_pair", &two, &Settings::default(), &mut NoModel)
+            .err()
+            .unwrap();
+        assert_eq!(e.field, "starts");
+        let mut left = base;
+        left["hand"] = json!("left");
+        let p = plan("thread_pair", &left, &Settings::default(), &mut NoModel).unwrap();
+        let hole = p
+            .commands
+            .iter()
+            .find(|c| c["command"] == "solid.hole")
+            .unwrap();
+        assert_eq!(hole["params"]["hand"], "left");
+        assert!(hole["params"].get("starts").is_none());
+    }
+
+    #[test]
+    fn pick_supplies_body_and_point() {
+        let p = validate("printed_thread", &json!({
+            "face": [{"type": "face", "body": "Shaft", "index": 3, "point": [10, 0, 5]}], "kind": "external", "diameter": 20
+        })).unwrap();
+        assert_eq!(p.v["face"], json!([10.0, 0.0, 5.0]));
+        assert_eq!(p.picks["face"].body.as_deref(), Some("Shaft"));
+    }
+
+    #[test]
+    fn wrong_pick_kind_names_field() {
+        let e = validate("printed_thread", &json!({
+            "face": [{"type": "edge", "body": "B", "index": 1, "point": [0, 0, 0]}], "kind": "external", "diameter": 20
+        })).err().unwrap();
+        assert_eq!(e.field, "face");
+    }
+
+    struct Fixed(f64);
+    impl Model for Fixed {
+        fn face_diameter(&mut self, _: &str, _: i64, _: [f64; 3]) -> Option<f64> {
+            Some(self.0)
+        }
+    }
+
+    #[test]
+    fn diameter_from_pick_and_bodies_from_picks() {
+        let pick =
+            |b: &str, x: f64| json!([{"type": "face", "body": b, "index": 0, "point": [x, 0, 5]}]);
+        let plan = plan(
+            "thread_pair",
+            &json!({"bolt_face": pick("Bolt", 10.0), "nut_face": pick("Nut", 40.0)}),
+            &Settings::default(),
+            &mut Fixed(20.0),
+        )
+        .unwrap();
+        let ids: Vec<&str> = plan
+            .commands
+            .iter()
+            .map(|c| c["command"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["solid.thread", "solid.thread", "inspect.clearance"]);
+        assert_eq!(plan.commands[2]["params"]["bodies"], json!(["Bolt", "Nut"]));
+        assert_eq!(
+            plan.commands[0]["params"]["designation"],
+            "Custom 19.8x3x80"
+        );
+    }
+
+    #[test]
+    fn point_without_diameter_is_an_error() {
+        let e = plan(
+            "printed_thread",
+            &json!({"face": [0, 0, 0], "kind": "external"}),
+            &Settings::default(),
+            &mut NoModel,
+        )
+        .err()
+        .unwrap();
+        assert_eq!(e.field, "diameter");
+    }
+
+    #[test]
+    fn coupon_from_start_step_count() {
+        let plan = plan(
+            "thread_coupon",
+            &json!({"clearance_start": 0.1, "clearance_step": 0.1, "count": 3}),
+            &Settings::default(),
+            &mut NoModel,
+        )
+        .unwrap();
+        let cl: Vec<f64> = plan.result["pairs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["clearance_mm"].as_f64().unwrap())
+            .collect();
+        assert_eq!(cl, [0.1, 0.2, 0.3]);
+        assert!(plan.commands.len() == 15);
+    }
+
+    #[test]
+    fn settings_update_and_read() {
+        let mut s = Settings::default();
+        let (r, save) = settings_entry(&json!({"action": "update", "snug": 0.18}), &mut s).unwrap();
+        assert!(save);
+        assert_eq!(r["clearance"]["snug"], json!(0.18));
+        let (_, save) = settings_entry(&json!({}), &mut s).unwrap();
+        assert!(!save);
+        assert_eq!(
+            settings_entry(&json!({"snug": 0.1}), &mut s)
+                .err()
+                .unwrap()
+                .field,
+            "action"
+        );
+        assert_eq!(Settings::from_json(&s.to_json()), s);
+    }
+}
