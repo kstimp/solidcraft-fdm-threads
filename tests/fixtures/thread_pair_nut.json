@@ -1,0 +1,139 @@
+{
+  "entry": "thread_pair",
+  "params": {
+    "bolt_face": [
+      10,
+      0,
+      5
+    ],
+    "nut_face": [
+      40,
+      0,
+      5
+    ],
+    "diameter": 20,
+    "bolt_body": "Bolt",
+    "nut_body": "Nut"
+  },
+  "settings": {
+    "clearance": {
+      "press": 0.1,
+      "snug": 0.2,
+      "free": 0.3
+    },
+    "angle": 80.0,
+    "pitch": 3.0,
+    "nozzle": 0.4,
+    "layer": 0.2,
+    "designation_mode": "baked",
+    "emit_parameters": true
+  },
+  "batch": {
+    "commands": [
+      {
+        "command": "parameters.add",
+        "params": {
+          "name": "thread_pitch_default",
+          "expression": "3",
+          "unit": "mm"
+        }
+      },
+      {
+        "command": "parameters.add",
+        "params": {
+          "name": "thread_angle",
+          "expression": "80",
+          "unit": "deg"
+        }
+      },
+      {
+        "command": "parameters.add",
+        "params": {
+          "name": "thread_clearance_snug",
+          "expression": "0.2",
+          "unit": "mm"
+        }
+      },
+      {
+        "command": "solid.thread",
+        "params": {
+          "face": [
+            10.0,
+            0.0,
+            5.0
+          ],
+          "series": "custom",
+          "designation": "Custom 19.8x3x80",
+          "modeled": true,
+          "hand": "right",
+          "starts": 1,
+          "tip": "start",
+          "name": "M20x3 snug bolt"
+        }
+      },
+      {
+        "command": "solid.thread",
+        "params": {
+          "face": [
+            40.0,
+            0.0,
+            5.0
+          ],
+          "series": "custom",
+          "designation": "Custom 20.2x3x80",
+          "modeled": true,
+          "hand": "right",
+          "starts": 1,
+          "tip": "none",
+          "name": "M20x3 snug nut"
+        }
+      },
+      {
+        "command": "inspect.clearance",
+        "params": {
+          "bodies": [
+            "Bolt",
+            "Nut"
+          ]
+        }
+      }
+    ]
+  },
+  "result": {
+    "bolt": {
+      "feature": "M20x3 snug bolt",
+      "kind": "external",
+      "major_d": 19.8,
+      "minor_d": 17.5655,
+      "pitch_d": 18.4593,
+      "thread_depth": 1.1173,
+      "pitch": 3.0,
+      "angle": 80.0,
+      "clearance_mm": 0.2,
+      "clearance_source": "baked",
+      "overhang_deg": 50.0,
+      "warnings": []
+    },
+    "nut": {
+      "feature": "M20x3 snug nut",
+      "kind": "internal",
+      "major_d": 20.2,
+      "minor_d": 17.9655,
+      "pitch_d": 18.8593,
+      "thread_depth": 1.1173,
+      "pitch": 3.0,
+      "angle": 80.0,
+      "clearance_mm": 0.2,
+      "clearance_source": "baked",
+      "overhang_deg": 50.0,
+      "warnings": []
+    },
+    "diametral_gap_mm": 0.4,
+    "radial_gap_mm": 0.2,
+    "clearance_check": "M20x3 snug clearance check",
+    "expect": "inspect.clearance reports no overlap",
+    "warnings": [
+      "the two helices must be in phase (seat the nut with solid.thread from+offset); inspect.clearance reports overlap otherwise, and may abort ('intersection loop is left open') when they are in phase"
+    ]
+  }
+}

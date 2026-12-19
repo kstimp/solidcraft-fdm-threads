@@ -192,5 +192,27 @@ class Cli(unittest.TestCase):
         self.assertEqual(json.loads(buf.getvalue())["error"]["field"], "face")
 
 
+class Fixtures(unittest.TestCase):
+    """Golden fixtures stay in step with the generator (they are the plugin's parity target)."""
+
+    def test_fixtures_current(self):
+        from dataclasses import asdict
+        fx = Path(__file__).resolve().parent / "fixtures"
+        files = sorted(fx.glob("*.json"))
+        self.assertTrue(files)
+        for f in files:
+            doc = json.loads(f.read_text())
+            with self.subTest(fixture=f.name):
+                if "error" in doc:
+                    with self.assertRaises(m.InputError) as cm:
+                        m.run_entry(doc["entry"], doc["params"])
+                    self.assertEqual(cm.exception.field, doc["error"]["field"])
+                else:
+                    s = m.Settings(**doc["settings"])
+                    r = m.run_entry(doc["entry"], doc["params"], s)
+                    self.assertEqual(r["batch"], doc["batch"])
+                    self.assertEqual(json.loads(json.dumps(r["result"])), doc["result"])
+
+
 if __name__ == "__main__":
     unittest.main()

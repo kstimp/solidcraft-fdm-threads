@@ -1,0 +1,49 @@
+{
+  "entry": "thread_settings",
+  "params": {
+    "action": "update",
+    "snug": 0.18
+  },
+  "settings": {
+    "clearance": {
+      "press": 0.1,
+      "snug": 0.2,
+      "free": 0.3
+    },
+    "angle": 80.0,
+    "pitch": 3.0,
+    "nozzle": 0.4,
+    "layer": 0.2,
+    "designation_mode": "baked",
+    "emit_parameters": true
+  },
+  "batch": {
+    "commands": [
+      {
+        "command": "parameters.change",
+        "params": {
+          "name": "thread_clearance_snug",
+          "expression": "0.18"
+        }
+      }
+    ]
+  },
+  "result": {
+    "parameters": {
+      "thread_clearance_press": 0.1,
+      "thread_clearance_snug": 0.18,
+      "thread_clearance_free": 0.3,
+      "thread_angle": 80.0,
+      "thread_pitch_default": 3.0
+    },
+    "printer": {
+      "nozzle": 0.4,
+      "layer": 0.2
+    },
+    "designation_mode": "baked",
+    "updated": [
+      "thread_clearance_snug"
+    ],
+    "warnings": []
+  }
+}

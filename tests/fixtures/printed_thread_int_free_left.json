@@ -1,0 +1,88 @@
+{
+  "entry": "printed_thread",
+  "params": {
+    "face": [
+      0,
+      10,
+      0
+    ],
+    "kind": "internal",
+    "diameter": 16,
+    "fit": "free",
+    "hand": "left",
+    "to_bottom": true
+  },
+  "settings": {
+    "clearance": {
+      "press": 0.1,
+      "snug": 0.2,
+      "free": 0.3
+    },
+    "angle": 80.0,
+    "pitch": 3.0,
+    "nozzle": 0.4,
+    "layer": 0.2,
+    "designation_mode": "baked",
+    "emit_parameters": true
+  },
+  "batch": {
+    "commands": [
+      {
+        "command": "parameters.add",
+        "params": {
+          "name": "thread_pitch_default",
+          "expression": "3",
+          "unit": "mm"
+        }
+      },
+      {
+        "command": "parameters.add",
+        "params": {
+          "name": "thread_angle",
+          "expression": "80",
+          "unit": "deg"
+        }
+      },
+      {
+        "command": "parameters.add",
+        "params": {
+          "name": "thread_clearance_free",
+          "expression": "0.3",
+          "unit": "mm"
+        }
+      },
+      {
+        "command": "solid.thread",
+        "params": {
+          "face": [
+            0.0,
+            10.0,
+            0.0
+          ],
+          "series": "custom",
+          "designation": "Custom 16.3x3x80",
+          "modeled": true,
+          "hand": "left",
+          "starts": 1,
+          "tip": "none",
+          "name": "M16x3 free thread (int)",
+          "to_bottom": true
+        }
+      }
+    ]
+  },
+  "result": {
+    "feature": "M16x3 free thread (int)",
+    "kind": "internal",
+    "major_d": 16.3,
+    "minor_d": 14.0655,
+    "pitch_d": 14.9593,
+    "thread_depth": 1.1173,
+    "pitch": 3.0,
+    "angle": 80.0,
+    "clearance_mm": 0.3,
+    "clearance_source": "baked",
+    "overhang_deg": 50.0,
+    "warnings": []
+  }
+}

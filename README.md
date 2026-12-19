@@ -75,7 +75,7 @@ The diameters in `result` come from an ISO 68-1-style basic profile generalised 
 
 ## Not done
 
-The SolidCraft-native plugin (Phase 2: a Wasm component with a form for `plugin.edit`) is blocked on open questions 3–5: the WIT world and manifest format, whether plugin features can be re-edited, and whether plugins can call commands. `validate()`, `json_schema()` and the entry functions are written so the plugin can port them one-for-one.
+The SolidCraft-native plugin (Phase 2: a Wasm component with a form for `plugin.edit`) is specified in [docs/phase2-spec.md](docs/phase2-spec.md); work starts with gathering facts about SolidCraft's plugin system. `tests/fixtures/` holds the golden outputs the plugin must match (regenerate with `python tests/make_fixtures.py`).
 
 ## Tests
 

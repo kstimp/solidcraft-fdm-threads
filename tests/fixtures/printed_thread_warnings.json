@@ -1,0 +1,76 @@
+{
+  "entry": "printed_thread",
+  "params": {
+    "face": [
+      0,
+      0,
+      0
+    ],
+    "kind": "external",
+    "diameter": 8,
+    "pitch": 1.25,
+    "angle": 30,
+    "starts": 2
+  },
+  "settings": {
+    "clearance": {
+      "press": 0.1,
+      "snug": 0.2,
+      "free": 0.3
+    },
+    "angle": 80.0,
+    "pitch": 3.0,
+    "nozzle": 0.4,
+    "layer": 0.2,
+    "designation_mode": "baked",
+    "emit_parameters": true
+  },
+  "batch": {
+    "commands": [
+      {
+        "command": "parameters.add",
+        "params": {
+          "name": "thread_clearance_snug",
+          "expression": "0.2",
+          "unit": "mm"
+        }
+      },
+      {
+        "command": "solid.thread",
+        "params": {
+          "face": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "series": "custom",
+          "designation": "Custom 7.8x1.25x30",
+          "modeled": true,
+          "hand": "right",
+          "starts": 2,
+          "tip": "start",
+          "name": "M8x1.25 snug thread (ext)"
+        }
+      }
+    ]
+  },
+  "result": {
+    "feature": "M8x1.25 snug thread (ext)",
+    "kind": "external",
+    "major_d": 7.8,
+    "minor_d": 4.8843,
+    "pitch_d": 6.0506,
+    "thread_depth": 1.4578,
+    "pitch": 1.25,
+    "angle": 30.0,
+    "clearance_mm": 0.2,
+    "clearance_source": "baked",
+    "overhang_deg": 75.0,
+    "warnings": [
+      "pitch 1.25 mm is below 2 mm (5x the 0.4 mm nozzle): flanks will not resolve cleanly; use >= 2 mm",
+      "angle 30 deg is outside the recommended 60..90 deg",
+      "2 starts: lead = 2.5 mm per turn",
+      "flank overhang 75 deg from vertical: poor; increase angle or print with the thread axis horizontal"
+    ]
+  }
+}

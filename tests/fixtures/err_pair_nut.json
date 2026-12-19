@@ -1,0 +1,15 @@
+{
+  "entry": "thread_pair",
+  "params": {
+    "bolt_face": [
+      0,
+      0,
+      0
+    ],
+    "diameter": 20
+  },
+  "error": {
+    "field": "nut_face",
+    "message": "give exactly one of nut_face or hole_position (+ depth)"
+  }
+}

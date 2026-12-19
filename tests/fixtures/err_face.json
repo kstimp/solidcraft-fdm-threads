@@ -1,0 +1,15 @@
+{
+  "entry": "printed_thread",
+  "params": {
+    "face": [
+      0,
+      0
+    ],
+    "kind": "external",
+    "diameter": 20
+  },
+  "error": {
+    "field": "face",
+    "message": "expected [x, y, z] in mm, got [0, 0]"
+  }
+}
