@@ -131,6 +131,11 @@ class Pair(unittest.TestCase):
         self.assertEqual(h["depth"], 15)
         self.assertTrue(h["modeled"])
 
+    def test_drill_rounds_to_the_nearest_thousandth(self):
+        # Both checked against SolidCraft: the first rounds up, the second down.
+        self.assertEqual(m.drill_diameter(m.profile(12.05, 1.75, 80)["minor_d"]), 10.747)
+        self.assertEqual(m.drill_diameter(m.profile(12.05, 3.0, 80)["minor_d"]), 9.815)
+
     def test_tapped_hole_left_hand_and_one_start(self):
         base = {"bolt_face": [0, 0, 0], "hole_position": [30, 0, 10], "depth": 15, "diameter": 20}
         h = cmds(m.run_entry("thread_pair", {**base, "hand": "left"})["batch"], "hole")[0]["params"]

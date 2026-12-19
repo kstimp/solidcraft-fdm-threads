@@ -4,7 +4,7 @@ FDM-printable threads for [SolidCraft](https://github.com/tangency-labs/solidcra
 
 It comes in two forms that share the same inputs and produce the same geometry:
 
-- **A SolidCraft plugin.** The entries appear in SolidCraft's Plugins menu with a form, and as tools for agents. Faces are picked in the viewport, and the diameter is read from the pick.
+- **A SolidCraft plugin.** One **FDM Threads** command on the Model ribbon, with a form, and tools for agents. Faces are picked in the viewport, and the diameter is read from the pick.
 - **A Claude Code skill with a Python generator** (`make_thread_batch.py`). It builds SolidCraft command batches for `solidcraft-cli` or an agent. The standard library is the only dependency (Python 3.10+).
 
 ## Install the SolidCraft plugin
@@ -13,18 +13,18 @@ In SolidCraft, open **Preferences › Plugins › Install from URL…**, enter `
 
 Or download `solidcraft-fdm-threads-<version>.zip` from the [latest release](https://github.com/kstimp/solidcraft-fdm-threads/releases/latest) and use **Install plugin…** on the same page.
 
-The entries are:
+The plugin adds one command, **FDM Threads**, to the Model ribbon. Its form starts with an **Operation** choice, and shows only the fields for that operation:
 
-| Entry | What it does |
+| Operation | What it does |
 |---|---|
-| `printed-thread` | Threads one picked shaft or bore. |
-| `thread-pair` | Threads a matching bolt and nut (or a bolt and a new tapped hole) in one step, then runs a clearance check between them. |
-| `thread-coupon` | Builds a calibration coupon: bolt and nut pairs at a range of clearances. |
-| `thread-settings` | Reads or changes your fit table (press, snug and free clearances, default pitch and angle). It is kept in your user settings, so it follows you between designs. |
+| Thread a face | Threads one picked shaft or bore. |
+| Bolt and nut | Threads a matching bolt and nut (or a bolt and a new tapped hole) in one step, then runs a clearance check between them. |
+| Calibration coupon | Builds a calibration coupon: bolt and nut pairs at a range of clearances. |
+| Fit settings | Reads or changes your fit table (press, snug and free clearances, default pitch and angle). It is kept in your user settings, so it follows you between designs. |
 
 Each run is one undo step. If any step fails, the design is left unchanged.
 
-Agents see the entries as the tools `solidcraft-fdm-threads.<entry>`. A face is given as a pick, `[{"type": "face", "body": "Shaft", "index": 0, "point": [x, y, z]}]`. `body` and `index` are optional; with them, `diameter` can be left out and is read from the face.
+Agents get one tool per operation, so each tool's inputs are exactly that operation's: `solidcraft-fdm-threads.printed-thread`, `.thread-pair`, `.thread-coupon` and `.thread-settings`. These don't appear in the menu. A face is given as a pick, `[{"type": "face", "body": "Shaft", "index": 0, "point": [x, y, z]}]`. `body` and `index` are optional; with them, `diameter` can be left out and is read from the face.
 
 ## Install the Claude Code skill
 
@@ -57,9 +57,9 @@ From Python, `run_entry(entry, params, Settings(...))` returns `{"batch", "resul
 
 ## Calibrate your fits
 
-1. Make the coupon: the `thread-coupon` entry, or `examples/coupon.json`. The default has 7 pairs at clearances 0.05 to 0.35 mm, each pair labelled in its feature names.
+1. Make the coupon: **FDM Threads › Calibration coupon**, or `examples/coupon.json`. The default has 7 pairs at clearances 0.05 to 0.35 mm, each pair labelled in its feature names.
 2. Print it, and find the tightest pair that turns by hand.
-3. Use that clearance as `snug`, one step tighter as `press`, and two steps looser as `free`, through `thread-settings` (or `make_thread_batch.py thread_settings`).
+3. Use that clearance as `snug`, one step tighter as `press`, and two steps looser as `free`, through **FDM Threads › Fit settings** (or `make_thread_batch.py thread_settings`).
 
 ## How the threads are made
 
@@ -71,7 +71,7 @@ From Python, `run_entry(entry, params, Settings(...))` returns `{"batch", "resul
 ## Limitations
 
 - **Threads don't follow parameters.** SolidCraft rejects expressions inside a thread designation, so changing a fit later doesn't rebuild existing threads. Run the entry again, or change the thread with `timeline.edit`.
-- **A bolt modeled inside its nut can show as overlapping.** The two helices are placed independently, so `inspect.clearance` reports an overlap unless they happen to be in phase. `thread-pair` reports this as a warning. It doesn't affect printed parts, which you screw together. Model them apart, as the coupon does, if you want a clean check.
+- **A bolt modeled inside its nut can show as overlapping.** The two helices are placed independently, so `inspect.clearance` reports an overlap unless they happen to be in phase. **Bolt and nut** reports this as a warning. It doesn't affect printed parts, which you screw together. Model them apart, as the coupon does, if you want a clean check.
 - **Tapped holes have one start.** SolidCraft's `solid.hole` ignores `starts`, so a multi-start tapped hole is refused. Thread a nut bore (`nut_face`) instead.
 - **Through holes cut everything in their path.** Keep other bodies out of a through tapped hole's line.
 

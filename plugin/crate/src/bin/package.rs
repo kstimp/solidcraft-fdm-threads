@@ -9,7 +9,11 @@ fn crc32(data: &[u8]) -> u32 {
     for &b in data {
         crc ^= u32::from(b);
         for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
         }
     }
     !crc
@@ -21,7 +25,10 @@ fn zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
     let (time, date) = (0u16, (0u16 << 9) | (1 << 5) | 1);
     for (name, data) in files {
         let offset = u32::try_from(out.len()).expect("zip under 4 GiB");
-        let (crc, size) = (crc32(data), u32::try_from(data.len()).expect("file under 4 GiB"));
+        let (crc, size) = (
+            crc32(data),
+            u32::try_from(data.len()).expect("file under 4 GiB"),
+        );
         let common = |v: &mut Vec<u8>| {
             v.extend(20u16.to_le_bytes()); // version needed
             v.extend(0u16.to_le_bytes()); // flags
@@ -70,7 +77,11 @@ fn main() -> ExitCode {
     };
     let mut files = Vec::new();
     for path in inputs {
-        let name = Path::new(path).file_name().unwrap().to_string_lossy().into_owned();
+        let name = Path::new(path)
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
         match fs::read(path) {
             Ok(data) => files.push((name, data)),
             Err(e) => {

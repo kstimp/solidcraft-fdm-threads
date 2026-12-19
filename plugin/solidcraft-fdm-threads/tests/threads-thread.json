@@ -1,0 +1,6 @@
+{
+  "entry": "threads",
+  "design": "shaft.sc",
+  "params": {"operation": "printed_thread", "face": [{"type": "face", "body": "Shaft", "index": 0, "point": [10, 0, 10]}], "kind": "external", "fit": "free"},
+  "expect": {"reply": {"result": {"major_d": 19.7}}, "model": {"body_count": 1}}
+}

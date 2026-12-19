@@ -300,6 +300,13 @@ def fmt(x: float) -> str:
     return "0" if s in ("-0", "") else s
 
 
+def drill_diameter(minor: float) -> float:
+    """The drill solid.hole accepts for a custom thread: the minor diameter to the nearest
+    0.001 mm (half up). SolidCraft refuses anything else: M12.05x1.75x80, minor 10.74652,
+    takes 10.747."""
+    return math.floor(minor * 1000 + 0.5) / 1000
+
+
 def profile(d: float, pitch: float, angle: float) -> dict:
     """Basic symmetric-V profile built like ISO 68-1, generalised to any angle.
 
@@ -498,9 +505,9 @@ def _tapped_hole(ctx: Ctx, p: dict, d: float, base: str, through: bool = False) 
     des = designation(ctx, d, r["c"], +1, r["pitch"], r["angle"],
                       r["fit_param"], r["pitch_param"], r["angle_param"])
     minor = profile(d + r["c"], r["pitch"], r["angle"])["minor_d"]
-    hp: dict[str, Any] = {  # verified: diameter must equal the thread's minor diameter
+    hp: dict[str, Any] = {
         "position": p["hole_position"],
-        "diameter": math.floor(minor * 1000 + 1e-9) / 1000,  # SolidCraft accepts only the 3-decimal floor
+        "diameter": drill_diameter(minor),
         "thread": des,
         "modeled": True,
         "name": feature,

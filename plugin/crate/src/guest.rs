@@ -3,6 +3,7 @@
 wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
 
 use crate::core::{self, InputError, Model, Settings};
+use crate::manifest;
 use craft::plugin::log::{self, Level};
 use craft::plugin::types::{CommandFailure, FieldFailure, PluginError};
 use craft::plugin::{commands, user_storage};
@@ -15,12 +16,17 @@ struct Plugin;
 /// SolidCraft shows only `reason` to the user, so it names the field too.
 fn invalid(e: InputError) -> PluginError {
     let reason = format!("{}: {}", e.field, e.reason);
-    PluginError::InvalidInput(FieldFailure { field: e.field, reason })
+    PluginError::InvalidInput(FieldFailure {
+        field: e.field,
+        reason,
+    })
 }
 
 fn load_settings() -> Result<Settings, PluginError> {
     Ok(match user_storage::get(SETTINGS_KEY)? {
-        Some(text) => serde_json::from_str::<Value>(&text).map(|v| Settings::from_json(&v)).unwrap_or_default(),
+        Some(text) => serde_json::from_str::<Value>(&text)
+            .map(|v| Settings::from_json(&v))
+            .unwrap_or_default(),
         None => Settings::default(),
     })
 }
@@ -32,7 +38,10 @@ impl Model for Host {
     fn face_diameter(&mut self, body: &str, index: i64, _point: [f64; 3]) -> Option<f64> {
         let reply = commands::run("model.faces", &json!({"body": body}).to_string()).ok()?;
         let v: Value = serde_json::from_str(&reply).ok()?;
-        let face = v.get("faces")?.as_array()?.iter()
+        let face = v
+            .get("faces")?
+            .as_array()?
+            .iter()
             .find(|f| f.get("index").and_then(Value::as_i64) == Some(index))?;
         let r = face.get("cylinder")?.get("radius")?.as_f64()?;
         (r > 0.0).then_some(2.0 * r)
@@ -42,72 +51,106 @@ impl Model for Host {
 impl exports::craft::plugin::entry::Guest for Plugin {
     fn execute(entry: String, params: String) -> Result<String, PluginError> {
         std::panic::set_hook(Box::new(|panic| log::log(Level::Error, &panic.to_string())));
-        let entry = crate::manifest::core_name(&entry);
         let params: Value = serde_json::from_str(&params)
             .map_err(|e| invalid(InputError::new("params", e.to_string())))?;
-        let mut settings = load_settings()?;
-
-        if entry == "thread_settings" {
-            let (reply, save) = core::settings_entry(&params, &mut settings).map_err(invalid)?;
-            if save {
-                user_storage::set(SETTINGS_KEY, &settings.to_json().to_string())?;
-            }
-            return Ok(reply.to_string());
-        }
-
-        let plan = core::plan(&entry, &params, &settings, &mut Host).map_err(invalid)?;
-        let mut ran = Vec::new();
-        let mut warnings = Vec::new();
-        for c in &plan.commands {
-            let id = c["command"].as_str().unwrap_or_default();
-            let args = c["params"].to_string();
-            if id == "inspect.clearance" {
-                // A failed command discards the whole run even if caught, so this is not caught.
-                // What matters is the reply: overlaps, and pairs the kernel could not check.
-                let reply = parse(&commands::run(id, &args)?);
-                warnings.extend(clearance_warnings(&reply));
-                ran.push(json!({"command": id, "reply": reply}));
-                continue;
-            }
-            let reply = parse(&commands::run(id, &args)?);
-            // A feature that fails to compute comes back in the reply, not as an error. Fail the
-            // run so nothing half-built is kept (SolidCraft would refuse it anyway).
-            if let Some(err) = reply.get("error").and_then(Value::as_str) {
-                return Err(PluginError::CommandFailed(CommandFailure { command: id.into(), reason: err.into() }));
-            }
-            let mut entry = json!({"command": id});
-            for key in ["created", "created_bodies"] {
-                if let Some(v) = reply.get(key) {
-                    entry[key] = v.clone();
+        // The menu's one entry carries the task in `operation`; its errors name the dialog's keys.
+        if entry == manifest::COMBINED {
+            let (task, task_params) = manifest::split_combined(&params).map_err(invalid)?;
+            return run(&task, &task_params).map_err(|e| match e {
+                PluginError::InvalidInput(f) => {
+                    let key = manifest::combined_key(&task, &f.field);
+                    let reason = f
+                        .reason
+                        .replacen(&format!("{}:", f.field), &format!("{key}:"), 1);
+                    PluginError::InvalidInput(FieldFailure { field: key, reason })
                 }
-            }
-            ran.push(entry);
+                other => other,
+            });
         }
-        let mut result = plan.result;
-        if let Some(obj) = result.as_object_mut() {
-            obj.insert("ran".into(), json!(ran));
-            if let Some(Value::Array(w)) = obj.get_mut("warnings") {
-                w.extend(warnings.into_iter().map(Value::from));
-            }
-        }
-        Ok(result.to_string())
+        run(&manifest::core_name(&entry), &params)
     }
+}
+
+/// Runs one task entry (planner name) with its own parameters.
+fn run(entry: &str, params: &Value) -> Result<String, PluginError> {
+    let mut settings = load_settings()?;
+
+    if entry == "thread_settings" {
+        let (reply, save) = core::settings_entry(&params, &mut settings).map_err(invalid)?;
+        if save {
+            user_storage::set(SETTINGS_KEY, &settings.to_json().to_string())?;
+        }
+        return Ok(reply.to_string());
+    }
+
+    let plan = core::plan(&entry, &params, &settings, &mut Host).map_err(invalid)?;
+    let mut ran = Vec::new();
+    let mut warnings = Vec::new();
+    for c in &plan.commands {
+        let id = c["command"].as_str().unwrap_or_default();
+        let args = c["params"].to_string();
+        if id == "inspect.clearance" {
+            // A failed command discards the whole run even if caught, so this is not caught.
+            // What matters is the reply: overlaps, and pairs the kernel could not check.
+            let reply = parse(&commands::run(id, &args)?);
+            warnings.extend(clearance_warnings(&reply));
+            ran.push(json!({"command": id, "reply": reply}));
+            continue;
+        }
+        let reply = parse(&commands::run(id, &args)?);
+        // A feature that fails to compute comes back in the reply, not as an error. Fail the
+        // run so nothing half-built is kept (SolidCraft would refuse it anyway).
+        if let Some(err) = reply.get("error").and_then(Value::as_str) {
+            return Err(PluginError::CommandFailed(CommandFailure {
+                command: id.into(),
+                reason: err.into(),
+            }));
+        }
+        let mut entry = json!({"command": id});
+        for key in ["created", "created_bodies"] {
+            if let Some(v) = reply.get(key) {
+                entry[key] = v.clone();
+            }
+        }
+        ran.push(entry);
+    }
+    let mut result = plan.result;
+    if let Some(obj) = result.as_object_mut() {
+        obj.insert("ran".into(), json!(ran));
+        if let Some(Value::Array(w)) = obj.get_mut("warnings") {
+            w.extend(warnings.into_iter().map(Value::from));
+        }
+    }
+    Ok(result.to_string())
 }
 
 /// Turns an `inspect.clearance` reply into warnings. Two threaded bodies placed one inside
 /// the other overlap unless their helices happen to be in phase; parts printed apart are fine.
 fn clearance_warnings(reply: &Value) -> Vec<String> {
     let mut out = Vec::new();
-    for o in reply.get("overlaps").and_then(Value::as_array).into_iter().flatten() {
+    for o in reply
+        .get("overlaps")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         let vol = o.get("volume_mm3").and_then(Value::as_f64).unwrap_or(0.0);
         out.push(format!(
             "{} and {} overlap by {:.1} mm3 as placed: their helices are out of phase. Printed separately they still fit.",
             o["a"].as_str().unwrap_or("?"), o["b"].as_str().unwrap_or("?"), vol));
     }
-    for u in reply.get("unchecked").and_then(Value::as_array).into_iter().flatten() {
+    for u in reply
+        .get("unchecked")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         out.push(format!(
             "clearance between {} and {} could not be checked: {}",
-            u["a"].as_str().unwrap_or("?"), u["b"].as_str().unwrap_or("?"), u["reason"].as_str().unwrap_or("")));
+            u["a"].as_str().unwrap_or("?"),
+            u["b"].as_str().unwrap_or("?"),
+            u["reason"].as_str().unwrap_or("")
+        ));
     }
     out
 }

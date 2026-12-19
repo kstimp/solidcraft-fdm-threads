@@ -1,6 +1,6 @@
 # Phase 2 spec: SolidCraft Wasm plugin
 
-Status: v0.3. Step 0 is done ([phase2-facts.md](phase2-facts.md)). Phase 2a, the four entries as a Rust plugin, is built in `plugin/`, matches the Python fixtures, and passes SolidCraft's `plugin check` and `plugin test` (see phase2-facts.md, "Checked in SolidCraft"). Entry names use dashes (`printed-thread`), as SolidCraft requires. Phase 2b is the section 5 items still open: `thread_refresh`, re-editing through `forms@0.1` + `storage@0.1`, auto phase and `targets` on through holes.
+Status: v0.3. Step 0 is done ([phase2-facts.md](phase2-facts.md)). Phase 2a, the four entries as a Rust plugin, is built in `plugin/`, matches the Python fixtures, and passes SolidCraft's `plugin check` and `plugin test` (see phase2-facts.md, "Checked in SolidCraft"). Entry names use dashes (`printed-thread`), as SolidCraft requires. The menu shows them as one **FDM Threads** command with an operation choice; the four entries remain as agent tools. Phase 2b is the section 5 items still open: `thread_refresh`, re-editing through `forms@0.1` + `storage@0.1`, auto phase and `targets` on through holes.
 
 Read first: `README.md` (what was verified in Phase 0), `skills/printed-threads/scripts/make_thread_batch.py` (the reference behaviour), and `tests/fixtures/` (golden input/output pairs).
 

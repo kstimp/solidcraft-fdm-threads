@@ -1,0 +1,5 @@
+{
+  "entry": "threads",
+  "params": {"operation": "thread_coupon", "clearance_step": 0.5, "count": 6},
+  "expect": {"error": "invalid_input", "message": "count: the last clearance would be over 2 mm"}
+}

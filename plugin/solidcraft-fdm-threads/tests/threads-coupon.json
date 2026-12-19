@@ -1,0 +1,5 @@
+{
+  "entry": "threads",
+  "params": {"operation": "thread_coupon", "coupon_diameter": 12, "coupon_pitch": 1.75, "count": 3},
+  "expect": {"model": {"body_count": 6}}
+}
