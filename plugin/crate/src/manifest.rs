@@ -48,8 +48,13 @@ fn property(f: &Field) -> Value {
             p.insert("type".into(), json!("string"));
         }
         Kind::Axis => {
-            p.insert("type".into(), json!("string"));
-            p.insert("enum".into(), json!(["X", "Y", "Z"]));
+            p.insert(
+                "oneOf".into(),
+                json!([
+                    {"type": "string", "enum": ["X", "Y", "Z"]},
+                    {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}
+                ]),
+            );
         }
         Kind::Pick(accept) => {
             // A selection field: only title, description and item counts beside the annotation.
@@ -361,5 +366,26 @@ mod tests {
             "plugin.json is {} bytes",
             manifest_text().len()
         );
+    }
+
+    #[test]
+    fn axis_schema_allows_enum_and_vector() {
+        let m = manifest();
+        let pt = m["runtime"]["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["name"] == "printed-thread")
+            .unwrap();
+        for key in ["print_axis", "thread_axis"] {
+            let one_of = pt["input_schema"]["properties"][key]["oneOf"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{key} missing oneOf"));
+            assert_eq!(one_of.len(), 2);
+            assert_eq!(one_of[0]["enum"], json!(["X", "Y", "Z"]));
+            assert_eq!(one_of[1]["type"], "array");
+            assert_eq!(one_of[1]["minItems"], 3);
+            assert_eq!(one_of[1]["maxItems"], 3);
+        }
     }
 }

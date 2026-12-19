@@ -57,7 +57,7 @@ It prints `{batch, result}`, or with `-o FILE` writes the batch and prints `resu
 ## Gotchas
 
 - Always use `modeled: true`. A cosmetic thread prints as a plain cylinder. The plugin and the generator always set it.
-- Print orientation decides flank overhang: 90 − |angle/2 − φ|, where φ is the angle between the thread axis and the build axis. With the axis vertical, 80° gives 50° (OK), 60° gives 60° (marginal), and Tr/Acme (30°) gives 75° (poor). Pass `print_axis` and `thread_axis` so the warning is correct.
+- Print orientation decides flank overhang: 90 − |angle/2 − φ|, where φ is the angle between the thread axis and the build axis. With the axis vertical, 80° gives 50° (OK), 60° gives 60° (marginal), and Tr/Acme (30°) gives 75° (poor). Both `print_axis` and `thread_axis` accept `"X"`, `"Y"`, `"Z"` or an `[x, y, z]` vector; with a pick that has `body` and `index`, the plugin defaults `thread_axis` to the picked cylinder's axis so you only need to set `print_axis`.
 - The generator can't read face sizes, so pass `diameter`. The plugin reads it from a pick that has `body` and `index`.
 - On a blind tapped hole, set `to_bottom: true`. Otherwise the last turns are cut short.
 - Name features uniquely. Read `created` / `created_bodies` from SolidCraft replies rather than counting ids.

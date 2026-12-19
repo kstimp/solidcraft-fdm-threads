@@ -8,6 +8,7 @@ use craft::plugin::log::{self, Level};
 use craft::plugin::types::{CommandFailure, FieldFailure, PluginError};
 use craft::plugin::{commands, user_storage};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 const SETTINGS_KEY: &str = "settings";
 
@@ -31,25 +32,56 @@ fn load_settings() -> Result<Settings, PluginError> {
     })
 }
 
-/// Reads face geometry through `model.faces` and viewport picks through `selection.get`.
-struct Host;
-impl Model for Host {
-    fn face_diameter(&mut self, body: &str, index: i64, _point: [f64; 3]) -> Option<f64> {
-        let reply = commands::run("model.faces", &json!({"body": body}).to_string()).ok()?;
-        let v: Value = serde_json::from_str(&reply).ok()?;
-        let face = v
+/// Reads face geometry through `model.faces` (cached per body) and viewport picks through
+/// `selection.get`.
+#[derive(Default)]
+struct Host {
+    faces_cache: HashMap<String, Value>,
+}
+
+impl Host {
+    /// Fetches and caches `model.faces` for `body`.
+    fn body_faces(&mut self, body: &str) -> Option<&Value> {
+        if !self.faces_cache.contains_key(body) {
+            let reply = commands::run("model.faces", &json!({"body": body}).to_string()).ok()?;
+            let v: Value = serde_json::from_str(&reply).ok()?;
+            self.faces_cache.insert(body.to_string(), v);
+        }
+        self.faces_cache.get(body)
+    }
+
+    /// Looks up one face entry by `body` and `index`.
+    fn face(&mut self, body: &str, index: i64) -> Option<Value> {
+        self.body_faces(body)?
             .get("faces")?
             .as_array()?
             .iter()
-            .find(|f| f.get("index").and_then(Value::as_i64) == Some(index))?;
+            .find(|f| f.get("index").and_then(Value::as_i64) == Some(index))
+            .cloned()
+    }
+}
+
+impl Model for Host {
+    fn face_diameter(&mut self, body: &str, index: i64, _point: [f64; 3]) -> Option<f64> {
+        let face = self.face(body, index)?;
         let r = face.get("cylinder")?.get("radius")?.as_f64()?;
         (r > 0.0).then_some(2.0 * r)
     }
 
+    fn face_axis(&mut self, body: &str, index: i64, _point: [f64; 3]) -> Option<[f64; 3]> {
+        let face = self.face(body, index)?;
+        let ax = face.get("cylinder")?.get("axis")?.as_array()?;
+        if ax.len() != 3 {
+            return None;
+        }
+        let v = [ax[0].as_f64()?, ax[1].as_f64()?, ax[2].as_f64()?];
+        let norm = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        (norm > 0.0).then_some([v[0] / norm, v[1] / norm, v[2] / norm])
+    }
+
     fn resolve_face_ref(&mut self, body: &str, face_name: &str) -> Option<(i64, [f64; 3])> {
-        let reply = commands::run("model.faces", &json!({"body": body}).to_string()).ok()?;
-        let v: Value = serde_json::from_str(&reply).ok()?;
-        let face = v
+        let face = self
+            .body_faces(body)?
             .get("faces")?
             .as_array()?
             .iter()
@@ -122,7 +154,8 @@ fn run(entry: &str, params: &Value) -> Result<String, PluginError> {
         return Ok(reply.to_string());
     }
 
-    let plan = core::plan(&entry, &params, &settings, &mut Host).map_err(invalid)?;
+    let mut host = Host::default();
+    let plan = core::plan(&entry, &params, &settings, &mut host).map_err(invalid)?;
     let mut ran = Vec::new();
     let mut warnings = Vec::new();
     for c in &plan.commands {

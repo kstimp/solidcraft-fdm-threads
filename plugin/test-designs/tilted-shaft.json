@@ -1,0 +1,1 @@
+{"commands":[{"command":"solid.cylinder","params":{"diameter":20,"height":20,"axis":[0,0.3420201433256687,0.9396926207859084],"operation":"new","body_name":"Spindle","name":"Spindle"}}]}
