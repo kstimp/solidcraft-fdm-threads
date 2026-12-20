@@ -232,6 +232,9 @@ const PRINT_AXIS: Field = f("print_axis", Kind::Axis, "Print axis")
 const THREAD_AXIS: Field = f("thread_axis", Kind::Axis, "Thread axis")
     .def("\"Z\"")
     .desc("Thread axis in the design (X, Y, Z or [x, y, z]). Defaults to the picked face's cylinder axis when available.");
+const PLAN_ONLY: Field = f("plan_only", Kind::Bool, "Plan only")
+    .def("false")
+    .desc("Validate and return the planned SolidCraft commands without modifying the design (pass commands to batch with dry_run: true to preview).");
 
 pub const PRINTED_THREAD: &[Field] = &[
     f("face", Kind::Pick(FACE), "Face").req().desc("The cylindrical face of the shaft or hole."),
@@ -248,6 +251,7 @@ pub const PRINTED_THREAD: &[Field] = &[
     f("use_selection", Kind::Bool, "Use current selection")
         .def("false")
         .desc("Read the face from SolidCraft's current selection (selection.get) when face is omitted."),
+    PLAN_ONLY,
 ];
 
 pub const THREAD_PAIR: &[Field] = &[
@@ -279,6 +283,7 @@ pub const THREAD_PAIR: &[Field] = &[
     f("use_selection", Kind::Bool, "Use current selection")
         .def("false")
         .desc("Read bolt_face (and nut_face if 2 faces are selected) from SolidCraft's current selection when omitted."),
+    PLAN_ONLY,
 ];
 
 pub const THREAD_COUPON: &[Field] = &[
@@ -331,6 +336,7 @@ pub const THREAD_COUPON: &[Field] = &[
         .min(1.0)
         .max(20.0)
         .def("7"),
+    PLAN_ONLY,
 ];
 
 pub const THREAD_SETTINGS: &[Field] = &[
@@ -1805,5 +1811,25 @@ mod tests {
         .unwrap();
         assert_eq!(pair.result["bolt"]["overhang_deg"], 70.0);
         assert_eq!(pair.result["nut"]["overhang_deg"], 70.0);
+    }
+
+    #[test]
+    fn plan_only_validates_on_modelling_entries() {
+        let p = plan(
+            "printed_thread",
+            &json!({"face": [10, 0, 5], "kind": "external", "diameter": 20, "plan_only": true}),
+            &Settings::default(),
+            &mut NoModel,
+        )
+        .unwrap();
+        assert_eq!(p.commands.len(), 1);
+        assert_eq!(p.commands[0]["command"], "solid.thread");
+        let err = validate(
+            "printed_thread",
+            &json!({"face": [10, 0, 5], "kind": "external", "diameter": 20, "plan_only": "yes"}),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(err.field, "plan_only");
     }
 }

@@ -147,11 +147,12 @@ const TASKS: &[(&str, &str, &str)] = &[
 ];
 
 /// Fields the combined dialog leaves out: hidden ones, `use_selection` (the dialog uses
-/// viewport pick widgets directly), and `action` (the dialog updates the settings it is given,
-/// and reads them when it is given none).
+/// viewport pick widgets directly), `plan_only` (agent batch-preview option), and `action`
+/// (the dialog updates the settings it is given, and reads them when it is given none).
 fn in_combined(entry: &str, f: &Field) -> bool {
     !f.hidden
         && f.name != "use_selection"
+        && f.name != "plan_only"
         && !(entry == "thread_settings" && f.name == "action")
 }
 
@@ -387,5 +388,27 @@ mod tests {
             assert_eq!(one_of[1]["minItems"], 3);
             assert_eq!(one_of[1]["maxItems"], 3);
         }
+    }
+
+    #[test]
+    fn plan_only_exposed_on_agent_entries_only() {
+        let m = manifest();
+        let entries = m["runtime"]["entries"].as_array().unwrap();
+        let combined = &entries[0]["input_schema"]["properties"];
+        assert!(combined.get("plan_only").is_none());
+        for name in ["printed-thread", "thread-pair", "thread-coupon"] {
+            let e = entries.iter().find(|e| e["name"] == name).unwrap();
+            assert_eq!(
+                e["input_schema"]["properties"]["plan_only"]["type"],
+                "boolean"
+            );
+        }
+        let settings = entries
+            .iter()
+            .find(|e| e["name"] == "thread-settings")
+            .unwrap();
+        assert!(settings["input_schema"]["properties"]
+            .get("plan_only")
+            .is_none());
     }
 }

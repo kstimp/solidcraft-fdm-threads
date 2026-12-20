@@ -156,6 +156,21 @@ fn run(entry: &str, params: &Value) -> Result<String, PluginError> {
 
     let mut host = Host::default();
     let plan = core::plan(&entry, &params, &settings, &mut host).map_err(invalid)?;
+    if params
+        .get("plan_only")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        // Return the planned native commands without executing them so an agent can inspect
+        // or pass them into SolidCraft's `batch` with `dry_run: true`.
+        let mut result = plan.result;
+        if let Some(obj) = result.as_object_mut() {
+            obj.insert("plan_only".into(), json!(true));
+            obj.insert("commands".into(), json!(plan.commands));
+            obj.insert("ran".into(), json!([]));
+        }
+        return Ok(result.to_string());
+    }
     let mut ran = Vec::new();
     let mut warnings = Vec::new();
     for c in &plan.commands {
