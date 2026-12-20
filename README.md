@@ -85,7 +85,7 @@ Bad input prints `{"error": {"field", "message"}}` and exits with code 2.
 - **Profile:** a custom symmetric V, 80° included angle and 3 mm pitch by default. The diameters in each result follow the ISO 68-1 basic profile generalised to any angle: `H = P/(2·tan(a/2))`, pitch diameter `d − 0.75H`, minor diameter `d − 1.25H`, crest flat P/8 and root flat P/4. SolidCraft models exactly these (measured on `Custom 19.8x3x80`: minor 17.5655 mm, crest 0.375 mm, root 0.75 mm).
 - **Clearance:** `c` is applied to each part's diameter in the thread designation: a bolt gets `Custom (d−c)xPxA` and a nut `Custom (d+c)xPxA`. This moves the major, minor and pitch diameters together. A snug pair (c = 0.2) therefore has a 0.4 mm diametral gap.
 - **Threads are always modeled** (`modeled: true`). A cosmetic thread would print as a plain cylinder.
-- **Tapped holes** are drilled at the thread's minor diameter, the only size SolidCraft accepts for a modeled tapped hole.
+- **Tapped holes** are drilled at the thread's minor diameter, the only size SolidCraft accepts for a modeled tapped hole. Pass `relief: true` on a partial bore (`length` or `offset`) to relieve the untapped section to `diameter + 2 × clearance` so a plain bolt shank clears it; on blind holes (`hole_position` + `depth`), `thread-pair` warns when the bolt leaves less than 1 pitch of bottom clearance.
 
 ## Limitations
 

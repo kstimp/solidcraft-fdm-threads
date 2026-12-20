@@ -1,0 +1,26 @@
+{
+  "entry": "thread-pair",
+  "design": "blind-pair.sc",
+  "params": {
+    "bolt_face": [{"type": "face", "body": "Bolt", "index": 0, "point": [10, 0, 10]}],
+    "hole_position": [{"type": "face", "body": "Block", "point": [40, 0, 25]}],
+    "depth": 18,
+    "length": 12,
+    "from": [0, 0, 0],
+    "relief": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "bolt": {"major_d": 19.8},
+        "nut": {"major_d": 20.2},
+        "relief": {
+          "diameter_mm": 20.4,
+          "depth_mm": 6.0,
+          "kind": "counterbore"
+        }
+      }
+    },
+    "model": {"body_count": 2}
+  }
+}

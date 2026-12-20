@@ -235,6 +235,9 @@ const THREAD_AXIS: Field = f("thread_axis", Kind::Axis, "Thread axis")
 const PLAN_ONLY: Field = f("plan_only", Kind::Bool, "Plan only")
     .def("false")
     .desc("Validate and return the planned SolidCraft commands without modifying the design (pass commands to batch with dry_run: true to preview).");
+const RELIEF: Field = f("relief", Kind::Bool, "Relieve plain bore")
+    .def("false")
+    .desc("Cut the untapped section of a partial bore to diameter + 2*clearance so a plain bolt shank clears it.");
 
 pub const PRINTED_THREAD: &[Field] = &[
     f("face", Kind::Pick(FACE), "Face").req().desc("The cylindrical face of the shaft or hole."),
@@ -247,6 +250,7 @@ pub const PRINTED_THREAD: &[Field] = &[
     f("ease_out", Kind::NumExpr, "Ease out").mm(),
     f("from", Kind::Pick(EDGE_FACE), "Start from").desc("A point near the end the thread starts at. Needed with offset, or when that end is not free."),
     f("offset", Kind::NumExpr, "Phase offset").mm().desc("Shifts the helix along the axis. Needs Start from."),
+    RELIEF,
     f("name", Kind::Str, "Feature name"),
     f("use_selection", Kind::Bool, "Use current selection")
         .def("false")
@@ -267,6 +271,9 @@ pub const THREAD_PAIR: &[Field] = &[
         .gt(0.0)
         .mm()
         .desc("Empty: the whole face."),
+    f("from", Kind::Pick(EDGE_FACE), "Start from")
+        .desc("A point near the end a partial thread starts at (on the nut bore, or on the bolt with hole_position)."),
+    RELIEF,
     DIAMETER,
     PITCH,
     ANGLE,
@@ -1005,10 +1012,14 @@ pub fn drill_diameter(minor: f64) -> f64 {
 }
 
 /// A modeled tapped hole (`solid.hole`), drilled at the thread's minor diameter.
+/// When `thread_depth` is given and `relief_cb` is `Some(cb_depth)`, relieves the top `cb_depth`
+/// section as a counterbore at `d + 2*c` so a plain bolt shank clears the untapped entry.
 fn tapped_hole(
     ctx: &mut Ctx,
     position: Value,
     depth: Option<Value>,
+    thread_depth: Option<Value>,
+    relief_cb: Option<f64>,
     t: &ThreadIn,
     base: &str,
 ) -> R<Value> {
@@ -1037,8 +1048,142 @@ fn tapped_hole(
     if let Some(d) = depth {
         hp.insert("depth".into(), d);
     }
+    if let Some(cb_depth) = relief_cb {
+        hp.insert("type".into(), json!("counterbore"));
+        hp.insert("cb_diameter".into(), json!(round(t.d + 2.0 * r.c, 4)));
+        hp.insert("cb_depth".into(), json!(round(cb_depth, 4)));
+    } else if let Some(td) = thread_depth {
+        hp.insert("thread_depth".into(), td);
+    }
     ctx.cmd("solid.hole", Value::Object(hp));
     thread_result(ctx.s, &feature, "internal", t, &r, 1.0, Vec::new())
+}
+
+/// Reads cylinder geometry for a picked face when `body` and `index` are present.
+fn pick_cylinder(p: &Params, model: &mut dyn Model, face_key: &str) -> Option<CylinderFace> {
+    let pick = p.picks.get(face_key)?;
+    let (body, index) = (pick.body.as_deref()?, pick.index?);
+    let point = p.get(face_key).and_then(as_point).unwrap_or([0.0; 3]);
+    model.face_cylinder(body, index, point)
+}
+
+fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn dist2(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    dot3(d, d)
+}
+
+/// Emits `solid.cylinder` cut(s) on the untapped section(s) of a partially threaded internal bore
+/// so a plain bolt shank clears the bore instead of colliding with the thread's minor diameter.
+fn emit_bore_relief(
+    ctx: &mut Ctx,
+    cyl: CylinderFace,
+    body: &str,
+    d: f64,
+    c: f64,
+    from: Option<[f64; 3]>,
+    offset: Option<f64>,
+    length: Option<f64>,
+    base_name: &str,
+) -> Option<Value> {
+    let n = dot3(cyl.axis, cyl.axis).sqrt();
+    if n <= 1e-12 || cyl.radius <= 0.0 || cyl.area <= 0.0 {
+        return None;
+    }
+    let u = [cyl.axis[0] / n, cyl.axis[1] / n, cyl.axis[2] / n];
+    let bore_len = cyl.area / (2.0 * std::f64::consts::PI * cyl.radius);
+    let p0 = [
+        cyl.centroid[0] - (bore_len / 2.0) * u[0],
+        cyl.centroid[1] - (bore_len / 2.0) * u[1],
+        cyl.centroid[2] - (bore_len / 2.0) * u[2],
+    ];
+    let p1 = [
+        cyl.centroid[0] + (bore_len / 2.0) * u[0],
+        cyl.centroid[1] + (bore_len / 2.0) * u[1],
+        cyl.centroid[2] + (bore_len / 2.0) * u[2],
+    ];
+    let (p_start, dir) = match from {
+        Some(fp) if dist2(fp, p1) < dist2(fp, p0) => (p1, [-u[0], -u[1], -u[2]]),
+        _ => (p0, u),
+    };
+    let relief_d = round(d + 2.0 * c, 4);
+    let off = offset.unwrap_or(0.0);
+    let mut sections = Vec::new();
+    let pt_at = |s: f64| -> [f64; 3] {
+        [
+            round(p_start[0] + s * dir[0], 4),
+            round(p_start[1] + s * dir[1], 4),
+            round(p_start[2] + s * dir[2], 4),
+        ]
+    };
+    if off > 1e-4 {
+        let h = round(off.min(bore_len), 4);
+        let feat = ctx.name(&format!("{base_name} entry relief"));
+        ctx.cmd(
+            "solid.cylinder",
+            json!({
+                "base": pt_at(0.0),
+                "axis": [round(dir[0], 6), round(dir[1], 6), round(dir[2], 6)],
+                "diameter": relief_d,
+                "height": h,
+                "operation": "cut",
+                "targets": [body],
+                "name": feat,
+            }),
+        );
+        sections.push(json!({"feature": feat, "length_mm": h}));
+    }
+    if let Some(len) = length {
+        let end_s = off + len;
+        if end_s < bore_len - 1e-4 {
+            let rem = round(bore_len - end_s, 4);
+            let feat = ctx.name(&format!("{base_name} bore relief"));
+            ctx.cmd(
+                "solid.cylinder",
+                json!({
+                    "base": pt_at(end_s),
+                    "axis": [round(dir[0], 6), round(dir[1], 6), round(dir[2], 6)],
+                    "diameter": relief_d,
+                    "height": rem,
+                    "operation": "cut",
+                    "targets": [body],
+                    "name": feat,
+                }),
+            );
+            sections.push(json!({"feature": feat, "length_mm": rem}));
+        }
+    }
+    (!sections.is_empty()).then(|| {
+        json!({
+            "diameter_mm": relief_d,
+            "kind": "cylinder_cut",
+            "sections": sections,
+        })
+    })
+}
+
+/// Checks a bolt's thread length against a blind hole's depth, warning when bottom clearance
+/// is under 1 pitch (recommending 1-2 pitches of clearance).
+fn blind_hole_bottoming_warning(bolt_len: f64, depth: f64, pitch: f64) -> Option<String> {
+    let margin = depth - bolt_len;
+    if margin < -1e-4 {
+        let max_bolt = round((depth - pitch).max(0.0), 4);
+        let min_depth = round(bolt_len + pitch, 4);
+        Some(format!(
+            "bolt thread length {} mm exceeds blind hole depth {} mm by {} mm: bolt will bottom out before seating; shorten length to <= {} mm or deepen hole to >= {} mm (leaving 1-2 pitches of clearance)",
+            fmt(bolt_len), fmt(depth), fmt(-margin), fmt(max_bolt), fmt(min_depth)
+        ))
+    } else if margin < pitch - 1e-4 {
+        Some(format!(
+            "bolt thread length {} mm leaves only {} mm to the blind hole floor ({} mm, under 1 pitch = {} mm): bolt tip may collide with the unthreaded hole bottom; leave 1-2 pitches ({}..{} mm) of clearance",
+            fmt(bolt_len), fmt(margin), fmt(depth), fmt(pitch), fmt(pitch), fmt(2.0 * pitch)
+        ))
+    } else {
+        None
+    }
 }
 
 /// The diameter: given, or read from the picked face.
@@ -1085,7 +1230,39 @@ fn plan_printed_thread(ctx: &mut Ctx, p: &Params, model: &mut dyn Model) -> R<Va
     t.thread_axis = resolve_thread_axis(p, model, "face");
     let external = p.str_or("kind", "external") == "external";
     let name = p.get("name").and_then(Value::as_str).map(String::from);
-    printed_thread(ctx, p.v["face"].clone(), external, &t, name, &p.v)
+    let mut res = printed_thread(ctx, p.v["face"].clone(), external, &t, name, &p.v)?;
+    let relief_on = p.get("relief").and_then(Value::as_bool).unwrap_or(false);
+    if !external && relief_on && (p.get("length").is_some() || p.get("offset").is_some()) {
+        let r = resolve(ctx.s, &t);
+        let body = p.picks.get("face").and_then(|pk| pk.body.clone());
+        let cyl = pick_cylinder(p, model, "face");
+        let feat_base = res["feature"].as_str().unwrap_or("thread").to_string();
+        match (cyl, body) {
+            (Some(c_face), Some(b)) => {
+                if let Some(rel) = emit_bore_relief(
+                    ctx,
+                    c_face,
+                    &b,
+                    d,
+                    r.c,
+                    p.get("from").and_then(as_point),
+                    p.f64("offset"),
+                    p.f64("length"),
+                    &feat_base,
+                ) {
+                    res["relief"] = rel;
+                }
+            }
+            _ => {
+                if let Some(Value::Array(w)) = res.get_mut("warnings") {
+                    w.push(json!(
+                        "relief skipped: pick a face with body and index so the bore length can be read"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(res)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1102,10 +1279,6 @@ struct PhaseAlignment {
     offset_mm: f64,
     /// True when the offset creates an unthreaded strip inside the mating part's axial span.
     overlaps_unthreaded: bool,
-}
-
-fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 fn norm3(v: [f64; 3]) -> Option<[f64; 3]> {
@@ -1225,14 +1398,6 @@ fn compute_phase_alignment(
     }
 }
 
-/// Reads cylinder geometry for a picked face when `body` and `index` are present.
-fn pick_cylinder(p: &Params, model: &mut dyn Model, face_key: &str) -> Option<CylinderFace> {
-    let pick = p.picks.get(face_key)?;
-    let (body, index) = (pick.body.as_deref()?, pick.index?);
-    let point = p.get(face_key).and_then(as_point).unwrap_or([0.0; 3]);
-    model.face_cylinder(body, index, point)
-}
-
 fn plan_thread_pair(ctx: &mut Ctx, p: &Params, model: &mut dyn Model) -> R<Value> {
     let has_nut = p.get("nut_face").is_some();
     let has_hole = p.get("hole_position").is_some();
@@ -1248,7 +1413,8 @@ fn plan_thread_pair(ctx: &mut Ctx, p: &Params, model: &mut dyn Model) -> R<Value
     let d = diameter(p, model, "bolt_face")?;
     let mut t = ThreadIn::from(p, d);
     t.thread_axis = resolve_thread_axis(p, model, "bolt_face");
-    let pitch = t.pitch.unwrap_or(ctx.s.pitch);
+    let r = resolve(ctx.s, &t);
+    let pitch = r.pitch;
     let fit_label = match t.clearance_mm {
         Some(c) => format!("c{}", fmt(c)),
         None => t.fit.clone(),
@@ -1264,7 +1430,15 @@ fn plan_thread_pair(ctx: &mut Ctx, p: &Params, model: &mut dyn Model) -> R<Value
         bolt_opt.insert("length".into(), l.clone());
         nut_opt.insert("length".into(), l.clone());
     }
-    let align_on = p.get("align_phase").and_then(Value::as_bool).unwrap_or(true);
+    if let Some(fr) = p.get("from") {
+        if has_nut {
+            nut_opt.insert("from".into(), fr.clone());
+        } else {
+            bolt_opt.insert("from".into(), fr.clone());
+        }
+    }
+    let align_on = p.get("align_phase").and_then(Value::as_bool).unwrap_or(true)
+        && p.get("from").is_none();
     let phase = if has_nut && align_on {
         match (
             pick_cylinder(p, model, "bolt_face"),
@@ -1292,6 +1466,16 @@ fn plan_thread_pair(ctx: &mut Ctx, p: &Params, model: &mut dyn Model) -> R<Value
             PhaseTarget::None => {}
         }
     }
+    let body = |key: &str, pick: &str| -> Option<String> {
+        p.get(key)
+            .and_then(Value::as_str)
+            .map(String::from)
+            .or_else(|| p.picks.get(pick).and_then(|r| r.body.clone()))
+    };
+    let relief_on = p.get("relief").and_then(Value::as_bool).unwrap_or(false);
+    let mut extra_warnings = Vec::new();
+    let mut relief_info: Option<Value> = None;
+
     let bolt = printed_thread(
         ctx,
         p.v["bolt_face"].clone(),
@@ -1316,23 +1500,70 @@ fn plan_thread_pair(ctx: &mut Ctx, p: &Params, model: &mut dyn Model) -> R<Value
                     .starts_with("internal thread: set to_bottom")
             });
         }
+        if relief_on && p.get("length").is_some() {
+            match (pick_cylinder(p, model, "nut_face"), body("nut_body", "nut_face")) {
+                (Some(nc), Some(nb)) => {
+                    relief_info = emit_bore_relief(
+                        ctx,
+                        nc,
+                        &nb,
+                        d,
+                        r.c,
+                        p.get("from").and_then(as_point),
+                        None,
+                        p.f64("length"),
+                        &base,
+                    );
+                }
+                _ => {
+                    extra_warnings.push(
+                        "relief skipped: give a nut_face pick with body and index so the bore length can be read".into(),
+                    );
+                }
+            }
+        }
         nut
     } else {
+        let depth_num = p.f64("depth");
+        let len_num = p.f64("length");
+        // Check blind-hole bottoming: use explicit length or the bolt cylinder's full length.
+        let bolt_len = len_num.or_else(|| {
+            pick_cylinder(p, model, "bolt_face")
+                .filter(|c| c.radius > 0.0 && c.area > 0.0)
+                .map(|c| c.area / (2.0 * std::f64::consts::PI * c.radius))
+        });
+        if let (Some(bl), Some(dep)) = (bolt_len, depth_num) {
+            if let Some(w) = blind_hole_bottoming_warning(bl, dep, pitch) {
+                extra_warnings.push(w);
+            }
+        }
+        let (thread_depth, relief_cb) = match (len_num, depth_num) {
+            (Some(len), Some(dep)) if len < dep - 1e-4 => {
+                if relief_on {
+                    let cb = round(dep - len, 4);
+                    relief_info = Some(json!({
+                        "diameter_mm": round(d + 2.0 * r.c, 4),
+                        "depth_mm": cb,
+                        "kind": "counterbore",
+                    }));
+                    (None, Some(cb))
+                } else {
+                    (p.get("length").cloned(), None)
+                }
+            }
+            _ => (None, None),
+        };
         tapped_hole(
             ctx,
             p.v["hole_position"].clone(),
             p.get("depth").cloned(),
+            thread_depth,
+            relief_cb,
             &t,
             &format!("{base} tapped hole"),
         )?
     };
     let check = ctx.name(&format!("{base} clearance check"));
-    let body = |key: &str, pick: &str| -> Option<String> {
-        p.get(key)
-            .and_then(Value::as_str)
-            .map(String::from)
-            .or_else(|| p.picks.get(pick).and_then(|r| r.body.clone()))
-    };
     let nut_pick = if has_nut { "nut_face" } else { "hole_position" };
     let mut warnings = Vec::new();
     let check_on = p.get("check").and_then(Value::as_bool).unwrap_or(true);
@@ -1346,6 +1577,7 @@ fn plan_thread_pair(ctx: &mut Ctx, p: &Params, model: &mut dyn Model) -> R<Value
             "no clearance check emitted: give bolt_body and nut_body (body names)".to_string(),
         ),
     }
+    warnings.extend(extra_warnings);
     let gap = round(
         nut["pitch_d"].as_f64().unwrap_or(0.0) - bolt["pitch_d"].as_f64().unwrap_or(0.0),
         4,
@@ -1378,6 +1610,9 @@ fn plan_thread_pair(ctx: &mut Ctx, p: &Params, model: &mut dyn Model) -> R<Value
         };
         res["phase_shift_mm"] = json!(al.offset_mm);
         res["phase_aligned_part"] = json!(part);
+    }
+    if let Some(rel) = relief_info {
+        res["relief"] = rel;
     }
     Ok(res)
 }
@@ -1461,6 +1696,8 @@ fn plan_thread_coupon(ctx: &mut Ctx, p: &Params) -> R<Value> {
         let mut nut = tapped_hole(
             ctx,
             json!([x, ny, oz + nh]),
+            None,
+            None,
             None,
             &t,
             &format!("{tag} nut thread"),
@@ -2145,5 +2382,107 @@ mod tests {
         assert!(p.result.get("phase_shift_mm").is_none());
         assert!(p.commands[0]["params"].get("offset").is_none());
         assert!(p.commands[1]["params"].get("offset").is_none());
+    }
+
+    #[test]
+    fn partial_bore_relief_cuts_untapped_sections() {
+        let mut map = HashMap::new();
+        map.insert(("Nut".into(), 3), z_cyl(0.0, 0.0, 20.0, 10.0));
+        let mut model = CylModel(map);
+        let pick = json!([{"type": "face", "body": "Nut", "index": 3, "point": [10, 0, 5]}]);
+
+        let p = plan(
+            "printed_thread",
+            &json!({"face": pick, "kind": "internal", "from": [0, 0, 0], "offset": 2.0, "length": 10.0, "relief": true}),
+            &Settings::default(),
+            &mut model,
+        )
+        .unwrap();
+        let cuts: Vec<&Value> = p
+            .commands
+            .iter()
+            .filter(|c| c["command"] == "solid.cylinder")
+            .map(|c| &c["params"])
+            .collect();
+        assert_eq!(cuts.len(), 2);
+        // Entry relief: z = 0..2, diameter = 20 + 2*0.2 = 20.4
+        assert_eq!(cuts[0]["diameter"], 20.4);
+        assert_eq!(cuts[0]["height"], 2.0);
+        assert_eq!(cuts[0]["base"], json!([0.0, 0.0, 0.0]));
+        assert_eq!(cuts[0]["targets"], json!(["Nut"]));
+        // Far relief: z = 12..20, height = 8.0
+        assert_eq!(cuts[1]["diameter"], 20.4);
+        assert_eq!(cuts[1]["height"], 8.0);
+        assert_eq!(cuts[1]["base"], json!([0.0, 0.0, 12.0]));
+        assert_eq!(p.result["relief"]["diameter_mm"], 20.4);
+    }
+
+    #[test]
+    fn pair_tapped_hole_relief_and_bottoming_warnings() {
+        // 1. Bolt length equals blind hole depth -> warns under 1 pitch clearance.
+        let p_eq = plan(
+            "thread_pair",
+            &json!({"bolt_face": [0, 0, 0], "hole_position": [30, 0, 10], "depth": 15, "length": 15, "diameter": 20}),
+            &Settings::default(),
+            &mut NoModel,
+        )
+        .unwrap();
+        assert!(p_eq.result["warnings"]
+            .to_string()
+            .contains("under 1 pitch"));
+
+        // 2. Bolt length exceeds blind hole depth -> warns bolt exceeds depth.
+        let p_over = plan(
+            "thread_pair",
+            &json!({"bolt_face": [0, 0, 0], "hole_position": [30, 0, 10], "depth": 12, "length": 15, "diameter": 20}),
+            &Settings::default(),
+            &mut NoModel,
+        )
+        .unwrap();
+        assert!(p_over.result["warnings"]
+            .to_string()
+            .contains("exceeds blind hole depth"));
+
+        // 3. Bolt leaves >= 1 pitch (15 - 12 = 3 mm == pitch) -> no bottoming warning, and
+        // relief: true emits counterbore relief at diameter + 2*c.
+        let p_rel = plan(
+            "thread_pair",
+            &json!({"bolt_face": [0, 0, 0], "hole_position": [30, 0, 10], "depth": 18, "length": 12, "diameter": 20, "relief": true}),
+            &Settings::default(),
+            &mut NoModel,
+        )
+        .unwrap();
+        assert!(!p_rel.result["warnings"].to_string().contains("bottom"));
+        let hole = &p_rel.commands[1]["params"];
+        assert_eq!(hole["type"], "counterbore");
+        assert_eq!(hole["cb_diameter"], 20.4);
+        assert_eq!(hole["cb_depth"], 6.0);
+        assert_eq!(p_rel.result["relief"]["kind"], "counterbore");
+
+        // 4. Without relief, partial tapped hole sets thread_depth.
+        let p_td = plan(
+            "thread_pair",
+            &json!({"bolt_face": [0, 0, 0], "hole_position": [30, 0, 10], "depth": 18, "length": 12, "diameter": 20}),
+            &Settings::default(),
+            &mut NoModel,
+        )
+        .unwrap();
+        assert_eq!(p_td.commands[1]["params"]["thread_depth"], 12.0);
+
+        // 5. Full bolt shaft length read from model.face_cylinder also triggers bottoming warning.
+        let mut map = HashMap::new();
+        map.insert(("Bolt".into(), 0), z_cyl(0.0, 0.0, 20.0, 10.0));
+        let mut model = CylModel(map);
+        let bolt_pick = json!([{"type": "face", "body": "Bolt", "index": 0, "point": [10, 0, 10]}]);
+        let p_auto = plan(
+            "thread_pair",
+            &json!({"bolt_face": bolt_pick, "hole_position": [30, 0, 10], "depth": 15}),
+            &Settings::default(),
+            &mut model,
+        )
+        .unwrap();
+        assert!(p_auto.result["warnings"]
+            .to_string()
+            .contains("exceeds blind hole depth"));
     }
 }
