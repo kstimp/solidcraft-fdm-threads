@@ -1,0 +1,12 @@
+{
+  "entry": "printed-thread",
+  "design": "tilted-shaft.sc",
+  "params": {
+    "face": [{"type": "face", "body": "Spindle", "index": 0, "point": [10, 3.42, 9.40]}],
+    "kind": "external"
+  },
+  "expect": {
+    "reply": {"result": {"major_d": 19.8, "overhang_deg": 70.0}},
+    "model": {"body_count": 1}
+  }
+}

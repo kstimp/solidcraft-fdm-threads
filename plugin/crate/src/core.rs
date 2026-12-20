@@ -231,7 +231,7 @@ const PRINT_AXIS: Field = f("print_axis", Kind::Axis, "Print axis")
     .desc("Build direction, for the overhang warning.");
 const THREAD_AXIS: Field = f("thread_axis", Kind::Axis, "Thread axis")
     .def("\"Z\"")
-    .desc("Thread axis in the design, for the overhang warning.");
+    .desc("Thread axis in the design (X, Y, Z or [x, y, z]). Defaults to the picked face's cylinder axis when available.");
 
 pub const PRINTED_THREAD: &[Field] = &[
     f("face", Kind::Pick(FACE), "Face").req().desc("The cylindrical face of the shaft or hole."),
@@ -386,6 +386,8 @@ pub struct PickRef {
 pub struct Params {
     pub v: Map<String, Value>,
     pub picks: HashMap<String, PickRef>,
+    /// Keys explicitly provided by the caller (non-null), distinct from filled defaults.
+    pub explicit: HashSet<String>,
 }
 
 impl Params {
@@ -546,6 +548,7 @@ pub fn validate(entry: &str, params: &Value) -> R<Params> {
     let mut out = Params {
         v: Map::new(),
         picks: HashMap::new(),
+        explicit: HashSet::new(),
     };
     for fs in spec {
         let name = fs.name;
@@ -644,6 +647,7 @@ pub fn validate(entry: &str, params: &Value) -> R<Params> {
                 ))?)
             }
         };
+        out.explicit.insert(name.into());
         out.v.insert(name.into(), v);
     }
     Ok(out)
@@ -718,6 +722,11 @@ pub trait Model {
     /// Returns currently selected face picks (`selection.get`) for `use_selection: true`.
     fn selected_faces(&mut self) -> Vec<Value> {
         Vec::new()
+    }
+
+    /// Unit axis vector of the cylindrical face a pick names, if it can be read.
+    fn face_axis(&mut self, _body: &str, _index: i64, _point: [f64; 3]) -> Option<[f64; 3]> {
+        None
     }
 }
 
@@ -1029,9 +1038,27 @@ fn diameter(p: &Params, model: &mut dyn Model, face_key: &str) -> R<f64> {
     }
 }
 
+/// Resolves `thread_axis`: uses the caller's explicit value when provided, otherwise reads
+/// the picked face's cylinder axis from the model (falling back to `"Z"`).
+fn resolve_thread_axis(p: &Params, model: &mut dyn Model, face_key: &str) -> Value {
+    if p.explicit.contains("thread_axis") {
+        return p.get("thread_axis").cloned().unwrap_or(json!("Z"));
+    }
+    if let Some(pick) = p.picks.get(face_key) {
+        if let (Some(body), Some(index)) = (&pick.body, pick.index) {
+            let point = p.get(face_key).and_then(as_point).unwrap_or([0.0; 3]);
+            if let Some(ax) = model.face_axis(body, index, point) {
+                return json!(ax);
+            }
+        }
+    }
+    p.get("thread_axis").cloned().unwrap_or(json!("Z"))
+}
+
 fn plan_printed_thread(ctx: &mut Ctx, p: &Params, model: &mut dyn Model) -> R<Value> {
     let d = diameter(p, model, "face")?;
-    let t = ThreadIn::from(p, d);
+    let mut t = ThreadIn::from(p, d);
+    t.thread_axis = resolve_thread_axis(p, model, "face");
     let external = p.str_or("kind", "external") == "external";
     let name = p.get("name").and_then(Value::as_str).map(String::from);
     printed_thread(ctx, p.v["face"].clone(), external, &t, name, &p.v)
@@ -1050,7 +1077,8 @@ fn plan_thread_pair(ctx: &mut Ctx, p: &Params, model: &mut dyn Model) -> R<Value
         return Err(InputError::new("depth", "required with hole_position"));
     }
     let d = diameter(p, model, "bolt_face")?;
-    let t = ThreadIn::from(p, d);
+    let mut t = ThreadIn::from(p, d);
+    t.thread_axis = resolve_thread_axis(p, model, "bolt_face");
     let pitch = t.pitch.unwrap_or(ctx.s.pitch);
     let fit_label = match t.clearance_mm {
         Some(c) => format!("c{}", fmt(c)),
@@ -1717,5 +1745,65 @@ mod tests {
         .unwrap();
         assert_eq!(err.field, "face");
         assert!(err.reason.contains("no face is currently selected"));
+    }
+
+    struct Tilted(f64, [f64; 3]);
+    impl Model for Tilted {
+        fn face_diameter(&mut self, _: &str, _: i64, _: [f64; 3]) -> Option<f64> {
+            Some(self.0)
+        }
+        fn face_axis(&mut self, _: &str, _: i64, _: [f64; 3]) -> Option<[f64; 3]> {
+            Some(self.1)
+        }
+    }
+
+    #[test]
+    fn thread_axis_defaults_from_pick_and_explicit_overrides() {
+        let tilt = 20f64.to_radians();
+        let ax = [0.0, tilt.sin(), tilt.cos()];
+        let pick = json!([{"type": "face", "body": "Spindle", "index": 0, "point": [10, 0, 5]}]);
+
+        // Omitting thread_axis uses the picked cylinder axis -> 90 - |40 - 20| = 70 deg (poor).
+        let p = plan(
+            "printed_thread",
+            &json!({"face": pick, "kind": "external"}),
+            &Settings::default(),
+            &mut Tilted(20.0, ax),
+        )
+        .unwrap();
+        assert_eq!(p.result["overhang_deg"], 70.0);
+        assert!(p.result["warnings"].to_string().contains("poor"));
+
+        // Explicit thread_axis overrides the picked cylinder axis.
+        let p_override = plan(
+            "printed_thread",
+            &json!({"face": pick, "kind": "external", "thread_axis": "Z"}),
+            &Settings::default(),
+            &mut Tilted(20.0, ax),
+        )
+        .unwrap();
+        assert_eq!(p_override.result["overhang_deg"], 50.0);
+
+        // Explicit vector print_axis works too (aligned with the tilted cylinder -> 50 deg).
+        let p_vec = plan(
+            "printed_thread",
+            &json!({"face": pick, "kind": "external", "print_axis": [0.0, tilt.sin(), tilt.cos()]}),
+            &Settings::default(),
+            &mut Tilted(20.0, ax),
+        )
+        .unwrap();
+        assert_eq!(p_vec.result["overhang_deg"], 50.0);
+
+        // thread_pair defaults thread_axis from bolt_face pick.
+        let nut_pick = json!([{"type": "face", "body": "Nut", "index": 3, "point": [50, 0, 5]}]);
+        let pair = plan(
+            "thread_pair",
+            &json!({"bolt_face": pick, "nut_face": nut_pick}),
+            &Settings::default(),
+            &mut Tilted(20.0, ax),
+        )
+        .unwrap();
+        assert_eq!(pair.result["bolt"]["overhang_deg"], 70.0);
+        assert_eq!(pair.result["nut"]["overhang_deg"], 70.0);
     }
 }
