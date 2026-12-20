@@ -2,7 +2,7 @@
 
 wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
 
-use crate::core::{self, InputError, Model, Settings};
+use crate::core::{self, CylinderFace, InputError, Model, Settings};
 use crate::manifest;
 use craft::plugin::log::{self, Level};
 use craft::plugin::types::{CommandFailure, FieldFailure, PluginError};
@@ -61,11 +61,37 @@ impl Host {
     }
 }
 
+fn vec3(v: Option<&Value>) -> Option<[f64; 3]> {
+    let a = v?.as_array()?;
+    if a.len() != 3 {
+        return None;
+    }
+    Some([a[0].as_f64()?, a[1].as_f64()?, a[2].as_f64()?])
+}
+
 impl Model for Host {
-    fn face_diameter(&mut self, body: &str, index: i64, _point: [f64; 3]) -> Option<f64> {
+    fn face_diameter(&mut self, body: &str, index: i64, point: [f64; 3]) -> Option<f64> {
+        self.face_cylinder(body, index, point).map(|c| 2.0 * c.radius)
+    }
+
+    fn face_cylinder(&mut self, body: &str, index: i64, _point: [f64; 3]) -> Option<CylinderFace> {
         let face = self.face(body, index)?;
-        let r = face.get("cylinder")?.get("radius")?.as_f64()?;
-        (r > 0.0).then_some(2.0 * r)
+        let cyl = face.get("cylinder")?;
+        let radius = cyl.get("radius")?.as_f64()?;
+        if !(radius > 0.0) {
+            return None;
+        }
+        let origin = vec3(cyl.get("origin"))?;
+        let axis = vec3(cyl.get("axis"))?;
+        let centroid = vec3(face.get("centroid"))?;
+        let area = face.get("area")?.as_f64()?;
+        Some(CylinderFace {
+            origin,
+            axis,
+            radius,
+            centroid,
+            area,
+        })
     }
 
     fn face_axis(&mut self, body: &str, index: i64, _point: [f64; 3]) -> Option<[f64; 3]> {

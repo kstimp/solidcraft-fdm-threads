@@ -1,0 +1,26 @@
+{
+  "entry": "thread-pair",
+  "design": "seated-pair.sc",
+  "params": {
+    "bolt_face": [{"type": "face", "body": "Bolt", "index": 0, "point": [10, 0, 2]}],
+    "nut_face": [{"type": "face", "body": "Nut", "index": 3, "point": [10, 0, 10]}]
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "bolt": {"major_d": 19.8},
+        "nut": {"major_d": 20.2},
+        "diametral_gap_mm": 0.4,
+        "phase_shift_mm": 0.5,
+        "phase_aligned_part": "bolt",
+        "warnings": [],
+        "ran": [
+          {"command": "solid.thread"},
+          {"command": "solid.thread"},
+          {"command": "inspect.clearance", "reply": {"overlaps": []}}
+        ]
+      }
+    },
+    "model": {"body_count": 2}
+  }
+}
