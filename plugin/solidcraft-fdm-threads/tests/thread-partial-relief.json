@@ -1,0 +1,25 @@
+{
+  "entry": "printed-thread",
+  "design": "pair.sc",
+  "params": {
+    "face": [{"type": "face", "body": "Nut", "index": 3, "point": [50, 0, 5]}],
+    "kind": "internal",
+    "from": [40, 0, 0],
+    "length": 6,
+    "relief": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "kind": "internal",
+        "major_d": 20.2,
+        "relief": {
+          "diameter_mm": 20.4,
+          "kind": "cylinder_cut",
+          "sections": [{"length_mm": 4.0}]
+        }
+      }
+    },
+    "model": {"body_count": 2}
+  }
+}
