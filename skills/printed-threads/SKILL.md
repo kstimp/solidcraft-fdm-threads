@@ -62,7 +62,7 @@ It prints `{batch, result}`, or with `-o FILE` writes the batch and prints `resu
 - On a blind tapped hole, set `to_bottom: true`. Otherwise the last turns are cut short.
 - Name features uniquely. Read `created` / `created_bodies` from SolidCraft replies rather than counting ids.
 - The generator's `thread_pair` only emits the `inspect.clearance` step when you pass `bolt_body` and `nut_body` (body names, not feature names). The plugin takes them from the picks.
-- A bolt modeled inside its nut shows as overlapping in `inspect.clearance` unless the helices happen to be in phase. That doesn't matter for printed parts. Model the parts apart for a clean check, or line the nut up with `from` and `offset`.
+- On coaxial `thread_pair` picks (`bolt_face` and `nut_face` with `body` and `index`), `align_phase: true` (the default) computes the axial start offset so bolt crests sit centred in nut grooves and `inspect.clearance` passes with zero overlap (reported in `phase_shift_mm` / `phase_aligned_part`). With the generator or `align_phase: false`, model parts apart for a clean check or set `from` + `offset` manually.
 - Tapped holes take one start (`solid.hole` ignores `starts`); `starts > 1` with `hole_position` is refused. Thread a nut bore instead.
 - `solid.hole` without `targets` cuts every body in line with a through hole. Keep other bodies out of its path.
 - The fit table lives in user settings (the plugin) or `./thread_settings.json` (the generator, `--settings` to change), not in document parameters: SolidCraft rejects expressions in a designation, so changing a fit does **not** rebuild existing threads. Re-run the entry or use `timeline.edit`.

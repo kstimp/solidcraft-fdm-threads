@@ -284,6 +284,9 @@ pub const THREAD_PAIR: &[Field] = &[
         .def("false")
         .desc("Read bolt_face (and nut_face if 2 faces are selected) from SolidCraft's current selection when omitted."),
     PLAN_ONLY,
+    f("align_phase", Kind::Bool, "Align helix phase")
+        .def("true")
+        .desc("For a coaxial bolt and nut, shift the start offset so bolt crests sit centred in nut grooves."),
 ];
 
 pub const THREAD_COUPON: &[Field] = &[
@@ -714,6 +717,16 @@ pub fn overhang_deg(angle: f64, thread_axis: [f64; 3], print_axis: [f64; 3]) -> 
 // Planning
 // ---------------------------------------------------------------------------------------------
 
+/// Cylinder geometry read from SolidCraft's `model.faces` for a picked cylindrical face.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CylinderFace {
+    pub origin: [f64; 3],
+    pub axis: [f64; 3],
+    pub radius: f64,
+    pub centroid: [f64; 3],
+    pub area: f64,
+}
+
 /// What planning needs from SolidCraft. The guest reads the model; tests stub it.
 pub trait Model {
     /// Diameter of the cylindrical face a pick names, if it can be read.
@@ -732,6 +745,11 @@ pub trait Model {
 
     /// Unit axis vector of the cylindrical face a pick names, if it can be read.
     fn face_axis(&mut self, _body: &str, _index: i64, _point: [f64; 3]) -> Option<[f64; 3]> {
+        None
+    }
+
+    /// Full cylinder geometry of a picked face, if it can be read.
+    fn face_cylinder(&mut self, _body: &str, _index: i64, _point: [f64; 3]) -> Option<CylinderFace> {
         None
     }
 }
@@ -1070,6 +1088,151 @@ fn plan_printed_thread(ctx: &mut Ctx, p: &Params, model: &mut dyn Model) -> R<Va
     printed_thread(ctx, p.v["face"].clone(), external, &t, name, &p.v)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PhaseTarget {
+    None,
+    Bolt,
+    Nut,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PhaseAlignment {
+    target: PhaseTarget,
+    from: [f64; 3],
+    offset_mm: f64,
+    /// True when the offset creates an unthreaded strip inside the mating part's axial span.
+    overlaps_unthreaded: bool,
+}
+
+fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn norm3(v: [f64; 3]) -> Option<[f64; 3]> {
+    let n = dot3(v, v).sqrt();
+    (n > 1e-12).then_some([v[0] / n, v[1] / n, v[2] / n])
+}
+
+/// Canonicalizes a unit axis to match SolidCraft's helix start direction (positive along the
+/// dominant component, breaking ties Z > Y > X).
+fn canonical_axis(a: [f64; 3]) -> [f64; 3] {
+    let (ax, ay, az) = (a[0].abs(), a[1].abs(), a[2].abs());
+    let sign = if az >= ay && az >= ax {
+        a[2]
+    } else if ay >= ax {
+        a[1]
+    } else {
+        a[0]
+    };
+    if sign < 0.0 {
+        [-a[0], -a[1], -a[2]]
+    } else {
+        a
+    }
+}
+
+/// Computes the `from` + `offset` shift that places a coaxial bolt's crests centred in its
+/// nut's grooves (`(s_nut - s_bolt) ≡ pitch/2 (mod pitch)`). Returns `None` when the faces are
+/// not coaxial or cylinder extents cannot be determined.
+fn compute_phase_alignment(
+    bolt: CylinderFace,
+    nut: CylinderFace,
+    pitch: f64,
+) -> Option<PhaseAlignment> {
+    if pitch <= 0.0 || bolt.radius <= 0.0 || nut.radius <= 0.0 || bolt.area <= 0.0 || nut.area <= 0.0
+    {
+        return None;
+    }
+    let ab = norm3(bolt.axis)?;
+    let an = norm3(nut.axis)?;
+    if dot3(ab, an).abs() < 0.999 {
+        return None;
+    }
+    let u = canonical_axis(ab);
+    let diff = [
+        nut.centroid[0] - bolt.centroid[0],
+        nut.centroid[1] - bolt.centroid[1],
+        nut.centroid[2] - bolt.centroid[2],
+    ];
+    let along = dot3(diff, u);
+    let perp = [
+        diff[0] - along * u[0],
+        diff[1] - along * u[1],
+        diff[2] - along * u[2],
+    ];
+    // Require coaxial axes (within 0.5 mm radial tolerance); parts modelled apart skip phase shift.
+    if dot3(perp, perp).sqrt() > 0.5 {
+        return None;
+    }
+
+    let h_b = bolt.area / (2.0 * std::f64::consts::PI * bolt.radius);
+    let h_n = nut.area / (2.0 * std::f64::consts::PI * nut.radius);
+    let s_b_min = dot3(bolt.centroid, u) - h_b / 2.0;
+    let s_n_min = dot3(nut.centroid, u) - h_n / 2.0;
+    let p_b_min = [
+        round(bolt.centroid[0] - (h_b / 2.0) * u[0], 4),
+        round(bolt.centroid[1] - (h_b / 2.0) * u[1], 4),
+        round(bolt.centroid[2] - (h_b / 2.0) * u[2], 4),
+    ];
+    let p_n_min = [
+        round(nut.centroid[0] - (h_n / 2.0) * u[0], 4),
+        round(nut.centroid[1] - (h_n / 2.0) * u[1], 4),
+        round(nut.centroid[2] - (h_n / 2.0) * u[2], 4),
+    ];
+
+    let wrap = |x: f64| -> f64 {
+        let r = x.rem_euclid(pitch);
+        if r < 1e-4 || (pitch - r) < 1e-4 {
+            0.0
+        } else {
+            round(r, 4)
+        }
+    };
+    let delta_n = wrap(s_b_min - s_n_min + pitch / 2.0);
+    let delta_b = wrap(s_n_min - s_b_min - pitch / 2.0);
+
+    if delta_n == 0.0 {
+        return Some(PhaseAlignment {
+            target: PhaseTarget::None,
+            from: p_n_min,
+            offset_mm: 0.0,
+            overlaps_unthreaded: false,
+        });
+    }
+    // Prefer shifting whichever part extends past the other at the start end so the unthreaded
+    // offset strip sits outside the mating part (and prefer nut first to keep the bolt's tip chamfer).
+    if s_n_min + delta_n <= s_b_min + 1e-4 {
+        Some(PhaseAlignment {
+            target: PhaseTarget::Nut,
+            from: p_n_min,
+            offset_mm: delta_n,
+            overlaps_unthreaded: false,
+        })
+    } else if s_b_min + delta_b <= s_n_min + 1e-4 {
+        Some(PhaseAlignment {
+            target: PhaseTarget::Bolt,
+            from: p_b_min,
+            offset_mm: delta_b,
+            overlaps_unthreaded: false,
+        })
+    } else {
+        Some(PhaseAlignment {
+            target: PhaseTarget::Nut,
+            from: p_n_min,
+            offset_mm: delta_n,
+            overlaps_unthreaded: true,
+        })
+    }
+}
+
+/// Reads cylinder geometry for a picked face when `body` and `index` are present.
+fn pick_cylinder(p: &Params, model: &mut dyn Model, face_key: &str) -> Option<CylinderFace> {
+    let pick = p.picks.get(face_key)?;
+    let (body, index) = (pick.body.as_deref()?, pick.index?);
+    let point = p.get(face_key).and_then(as_point).unwrap_or([0.0; 3]);
+    model.face_cylinder(body, index, point)
+}
+
 fn plan_thread_pair(ctx: &mut Ctx, p: &Params, model: &mut dyn Model) -> R<Value> {
     let has_nut = p.get("nut_face").is_some();
     let has_hole = p.get("hole_position").is_some();
@@ -1095,9 +1258,39 @@ fn plan_thread_pair(ctx: &mut Ctx, p: &Params, model: &mut dyn Model) -> R<Value
         .and_then(Value::as_str)
         .map(String::from)
         .unwrap_or_else(|| format!("M{}x{} {}", fmt(d), fmt(pitch), fit_label));
-    let mut opt = Map::new();
+    let mut bolt_opt = Map::new();
+    let mut nut_opt = Map::new();
     if let Some(l) = p.get("length") {
-        opt.insert("length".into(), l.clone());
+        bolt_opt.insert("length".into(), l.clone());
+        nut_opt.insert("length".into(), l.clone());
+    }
+    let align_on = p.get("align_phase").and_then(Value::as_bool).unwrap_or(true);
+    let phase = if has_nut && align_on {
+        match (
+            pick_cylinder(p, model, "bolt_face"),
+            pick_cylinder(p, model, "nut_face"),
+        ) {
+            (Some(bc), Some(nc)) => compute_phase_alignment(bc, nc, pitch),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    if let Some(al) = phase {
+        match al.target {
+            PhaseTarget::Bolt => {
+                bolt_opt.insert("from".into(), json!(al.from));
+                bolt_opt.insert("offset".into(), json!(al.offset_mm));
+                // SolidCraft refuses `tip: "start"` when `offset > 0` because the thread starts
+                // inside the face rather than at the free end.
+                bolt_opt.insert("tip".into(), json!("none"));
+            }
+            PhaseTarget::Nut => {
+                nut_opt.insert("from".into(), json!(al.from));
+                nut_opt.insert("offset".into(), json!(al.offset_mm));
+            }
+            PhaseTarget::None => {}
+        }
     }
     let bolt = printed_thread(
         ctx,
@@ -1105,7 +1298,7 @@ fn plan_thread_pair(ctx: &mut Ctx, p: &Params, model: &mut dyn Model) -> R<Value
         true,
         &t,
         Some(format!("{base} bolt")),
-        &opt,
+        &bolt_opt,
     )?;
     let nut = if has_nut {
         let mut nut = printed_thread(
@@ -1114,7 +1307,7 @@ fn plan_thread_pair(ctx: &mut Ctx, p: &Params, model: &mut dyn Model) -> R<Value
             false,
             &t,
             Some(format!("{base} nut")),
-            &opt,
+            &nut_opt,
         )?;
         if let Some(Value::Array(w)) = nut.get_mut("warnings") {
             w.retain(|x| {
@@ -1157,15 +1350,36 @@ fn plan_thread_pair(ctx: &mut Ctx, p: &Params, model: &mut dyn Model) -> R<Value
         nut["pitch_d"].as_f64().unwrap_or(0.0) - bolt["pitch_d"].as_f64().unwrap_or(0.0),
         4,
     );
-    warnings.push("the two helices must be in phase (seat the nut with solid.thread from+offset); inspect.clearance \
-                   reports overlap otherwise, and may abort ('intersection loop is left open') when they are in phase".into());
+    match phase {
+        Some(al) if al.overlaps_unthreaded => {
+            warnings.push(format!(
+                "phase aligned with {} mm offset on the nut, leaving its first {} mm unthreaded at the start face (may still overlap the bolt there unless one part extends at least {} mm past the other)",
+                fmt(al.offset_mm), fmt(al.offset_mm), fmt(al.offset_mm)
+            ));
+        }
+        Some(_) => {}
+        None => {
+            warnings.push("the two helices must be in phase (seat the nut with solid.thread from+offset); inspect.clearance \
+                           reports overlap otherwise, and may abort ('intersection loop is left open') when they are in phase".into());
+        }
+    }
     if gap <= 0.0 {
         warnings.push("no diametral gap between bolt and nut: they will interfere".into());
     }
-    Ok(json!({
+    let mut res = json!({
         "bolt": bolt, "nut": nut, "diametral_gap_mm": gap, "radial_gap_mm": round(gap / 2.0, 4),
         "clearance_check": check, "expect": "inspect.clearance reports no overlap", "warnings": warnings,
-    }))
+    });
+    if let Some(al) = phase {
+        let part = match al.target {
+            PhaseTarget::Bolt => "bolt",
+            PhaseTarget::Nut => "nut",
+            PhaseTarget::None => "none",
+        };
+        res["phase_shift_mm"] = json!(al.offset_mm);
+        res["phase_aligned_part"] = json!(part);
+    }
+    Ok(res)
 }
 
 fn plan_thread_coupon(ctx: &mut Ctx, p: &Params) -> R<Value> {
@@ -1831,5 +2045,105 @@ mod tests {
         .err()
         .unwrap();
         assert_eq!(err.field, "plan_only");
+    }
+
+    struct CylModel(HashMap<(String, i64), CylinderFace>);
+    impl Model for CylModel {
+        fn face_diameter(&mut self, body: &str, index: i64, point: [f64; 3]) -> Option<f64> {
+            self.face_cylinder(body, index, point).map(|c| 2.0 * c.radius)
+        }
+        fn face_cylinder(&mut self, body: &str, index: i64, _: [f64; 3]) -> Option<CylinderFace> {
+            self.0.get(&(body.to_string(), index)).copied()
+        }
+    }
+
+    fn z_cyl(x: f64, z0: f64, h: f64, r: f64) -> CylinderFace {
+        CylinderFace {
+            origin: [x, 0.0, z0],
+            axis: [0.0, 0.0, 1.0],
+            radius: r,
+            centroid: [x, 0.0, z0 + h / 2.0],
+            area: 2.0 * std::f64::consts::PI * r * h,
+        }
+    }
+
+    #[test]
+    fn coaxial_pair_aligns_phase_automatically() {
+        let mut map = HashMap::new();
+        map.insert(("Bolt".into(), 0), z_cyl(0.0, 0.0, 20.0, 10.0));
+        map.insert(("Nut".into(), 3), z_cyl(0.0, 5.0, 10.0, 10.0));
+        let mut model = CylModel(map);
+        let bolt_pick = json!([{"type": "face", "body": "Bolt", "index": 0, "point": [10, 0, 2]}]);
+        let nut_pick = json!([{"type": "face", "body": "Nut", "index": 3, "point": [10, 0, 10]}]);
+
+        let p = plan(
+            "thread_pair",
+            &json!({"bolt_face": bolt_pick, "nut_face": nut_pick}),
+            &Settings::default(),
+            &mut model,
+        )
+        .unwrap();
+        assert_eq!(p.result["phase_shift_mm"], 0.5);
+        assert_eq!(p.result["phase_aligned_part"], "bolt");
+        assert_eq!(p.commands[0]["params"]["offset"], 0.5);
+        assert_eq!(p.commands[0]["params"]["from"], json!([0.0, 0.0, 0.0]));
+        assert_eq!(p.commands[0]["params"]["tip"], "none");
+        assert!(p.commands[1]["params"].get("offset").is_none());
+        assert!(p.result["warnings"].as_array().unwrap().is_empty());
+
+        // align_phase: false disables alignment.
+        let p_off = plan(
+            "thread_pair",
+            &json!({"bolt_face": bolt_pick, "nut_face": nut_pick, "align_phase": false}),
+            &Settings::default(),
+            &mut model,
+        )
+        .unwrap();
+        assert!(p_off.result.get("phase_shift_mm").is_none());
+        assert!(p_off.commands[0]["params"].get("offset").is_none());
+    }
+
+    #[test]
+    fn coaxial_pair_prefers_shifting_nut_when_nut_extends_below_bolt() {
+        let mut map = HashMap::new();
+        map.insert(("Bolt".into(), 0), z_cyl(0.0, 5.0, 20.0, 10.0));
+        map.insert(("Nut".into(), 3), z_cyl(0.0, 0.0, 15.0, 10.0));
+        let mut model = CylModel(map);
+        let bolt_pick = json!([{"type": "face", "body": "Bolt", "index": 0, "point": [10, 0, 20]}]);
+        let nut_pick = json!([{"type": "face", "body": "Nut", "index": 3, "point": [10, 0, 2]}]);
+
+        let p = plan(
+            "thread_pair",
+            &json!({"bolt_face": bolt_pick, "nut_face": nut_pick}),
+            &Settings::default(),
+            &mut model,
+        )
+        .unwrap();
+        assert_eq!(p.result["phase_shift_mm"], 0.5);
+        assert_eq!(p.result["phase_aligned_part"], "nut");
+        assert_eq!(p.commands[0]["params"]["tip"], "start");
+        assert_eq!(p.commands[1]["params"]["offset"], 0.5);
+        assert_eq!(p.commands[1]["params"]["from"], json!([0.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn non_coaxial_pair_skips_phase_alignment() {
+        let mut map = HashMap::new();
+        map.insert(("Bolt".into(), 0), z_cyl(0.0, 0.0, 20.0, 10.0));
+        map.insert(("Nut".into(), 3), z_cyl(40.0, 0.0, 10.0, 10.0));
+        let mut model = CylModel(map);
+        let bolt_pick = json!([{"type": "face", "body": "Bolt", "index": 0, "point": [10, 0, 10]}]);
+        let nut_pick = json!([{"type": "face", "body": "Nut", "index": 3, "point": [50, 0, 5]}]);
+
+        let p = plan(
+            "thread_pair",
+            &json!({"bolt_face": bolt_pick, "nut_face": nut_pick}),
+            &Settings::default(),
+            &mut model,
+        )
+        .unwrap();
+        assert!(p.result.get("phase_shift_mm").is_none());
+        assert!(p.commands[0]["params"].get("offset").is_none());
+        assert!(p.commands[1]["params"].get("offset").is_none());
     }
 }

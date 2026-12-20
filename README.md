@@ -90,7 +90,7 @@ Bad input prints `{"error": {"field", "message"}}` and exits with code 2.
 ## Limitations
 
 - **Threads don't follow parameters.** SolidCraft rejects expressions inside a thread designation, so changing a fit later doesn't rebuild existing threads. Run the entry again, or change the thread with `timeline.edit`.
-- **A bolt modeled inside its nut can show as overlapping.** The two helices are placed independently, so `inspect.clearance` reports an overlap unless they happen to be in phase. **Bolt and nut** reports this as a warning. It doesn't affect printed parts, which you screw together. Model them apart, as the coupon does, if you want a clean check.
+- **A bolt modeled inside its nut:** with `align_phase: true` (the default on **Bolt and nut**), the plugin reads both coaxial cylinders and shifts one helix with `from` + `offset` so the bolt's crests sit centred in the nut's grooves (`phase_shift_mm` and `phase_aligned_part` are reported in the reply). When using the generator without model geometry or with `align_phase: false`, the two helices are placed independently and `inspect.clearance` reports an overlap unless they happen to be in phase.
 - **Tapped holes have one start.** SolidCraft's `solid.hole` ignores `starts`, so a multi-start tapped hole is refused. Thread a nut bore (`nut_face`) instead.
 - **Through holes cut everything in their path.** Keep other bodies out of a through tapped hole's line.
 
