@@ -41,7 +41,7 @@ To call a plugin tool through SolidCraft's `call_command`, first fetch its `appr
 }
 ```
 
-A face is given as a pick, `[{"type": "face", "body": "Shaft", "index": 0, "point": [x, y, z]}]`, a `selection.get` face item, or a `"Body/FaceName"` reference (e.g. `"Shaft/F1:side"`). `body` and `index` are optional; with them (or a `"Body/FaceName"` reference), `diameter` can be left out and is read from the face. You can also omit the face pick and pass `"use_selection": true` to read the current SolidCraft selection (`selection.get`).
+A face is given as a pick, `[{"type": "face", "body": "Shaft", "index": 0, "point": [x, y, z]}]`, a `selection.get` face item, or a `"Body/FaceName"` reference (e.g. `"Shaft/F1:side"`). `body` and `index` are optional; with them (or a `"Body/FaceName"` reference), `diameter` can be left out and is read from the face. You can also omit the face pick and pass `"use_selection": true` to read the current SolidCraft selection (`selection.get`). Pass `"plan_only": true` on `printed-thread`, `thread-pair` or `thread-coupon` to validate, read face geometry and return the planned SolidCraft `commands` without modifying the design — you can then pass `commands` directly to SolidCraft's `batch` with `dry_run: true` to preview and roll back in one step.
 
 ## Install the Claude Code skill
 

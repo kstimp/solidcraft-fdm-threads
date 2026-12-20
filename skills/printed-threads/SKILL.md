@@ -34,7 +34,7 @@ If the SolidCraft plugin `solidcraft-fdm-threads` is installed, call its tools (
 }
 ```
 
-Faces can be standard picks (`[{"type": "face", "body": ..., "index": ..., "point": [x, y, z]}]`), `selection.get` items, `"Body/FaceName"` refs (`"Shaft/F1:side"`), or read from the active viewport selection with `"use_selection": true`. `diameter` is optional when `body` + `index`, a face ref, or `use_selection` is given. Each call is one undo step.
+Faces can be standard picks (`[{"type": "face", "body": ..., "index": ..., "point": [x, y, z]}]`), `selection.get` items, `"Body/FaceName"` refs (`"Shaft/F1:side"`), or read from the active viewport selection with `"use_selection": true`. `diameter` is optional when `body` + `index`, a face ref, or `use_selection` is given. Each call is one undo step. To preview without modifying the design, pass `"plan_only": true` — the tool validates inputs, reads face diameters and returns the planned `commands` array, which you can execute inside SolidCraft's `batch` with `"dry_run": true` to test clearance and roll back in one step.
 
 Headless, a `solidcraft-cli` script can run the plugin package folder too: `plugin.inspect {"path": DIR}` returns an `approval` hash, then `plugin.run {"path": DIR, "approval": HASH, "entry": "thread-coupon", "params": {...}}`.
 

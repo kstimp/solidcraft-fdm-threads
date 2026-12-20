@@ -1,0 +1,24 @@
+{
+  "entry": "thread-pair",
+  "design": "pair.sc",
+  "params": {
+    "bolt_face": [{"type": "face", "body": "Bolt", "index": 0, "point": [10, 0, 10]}],
+    "nut_face": [{"type": "face", "body": "Nut", "index": 3, "point": [50, 0, 5]}],
+    "plan_only": true
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "plan_only": true,
+        "diametral_gap_mm": 0.4,
+        "commands": [
+          {"command": "solid.thread", "params": {"designation": "Custom 19.8x3x80"}},
+          {"command": "solid.thread", "params": {"designation": "Custom 20.2x3x80"}},
+          {"command": "inspect.clearance", "params": {"bodies": ["Bolt", "Nut"]}}
+        ],
+        "ran": []
+      }
+    },
+    "model": {"body_count": 2}
+  }
+}
